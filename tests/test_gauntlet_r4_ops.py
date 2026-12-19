@@ -58,7 +58,9 @@ def test_cards_gate_names_duplicates_and_the_example_header(page):
     gate = page.inner_text("#cdGates")
     assert "Rows with errors: 2, 3 (duplicate HOSTNAME PA-D-SW02) · 4, 5 (duplicate MGMT_IP 192.0.2.24)." in gate
     stub_downloads(page)
-    page.click("#cdAll")
+    assert page.is_disabled("#cdAll")
+    assert "Rows with errors" in page.get_attribute("#cdAll", "title")
+    ev(page, "() => exportCardsBulk('all')")  # the export path also rejects the row
     page.wait_for_function("() => $('status').textContent.includes('nothing was exported')")
     assert ev(page, "() => $('status').textContent") == (
         "Rows with errors: 2, 3 (duplicate HOSTNAME PA-D-SW02) · 4, 5 (duplicate MGMT_IP 192.0.2.24). "
@@ -152,15 +154,15 @@ def test_bulk_export_keeps_pace_when_another_view_is_clicked(page):
     assert page.problems == []
 
 
-# --- M-2: the rail item just activated keeps a visible focus ring ---
+# --- M-2: activation moves visible keyboard focus to the new view ---
 def test_rail_focus_ring_survives_activation(page):
     page.focus("#railBuild")
     page.keyboard.press("Tab")
     page.keyboard.press("Enter")
-    assert ev(page, "() => document.activeElement.id") == "railSwitches"
-    page.wait_for_timeout(400)  # the rail's box-shadow transition
-    shadow = ev(page, "() => getComputedStyle($('railSwitches')).boxShadow")
-    assert "0px 0px 0px 3px" in shadow, shadow
+    assert ev(page, "() => $('railSwitches').getAttribute('aria-current')") == "page"
+    assert ev(page, "() => document.activeElement.id") == "viewTitle"
+    assert ev(page, "() => $('viewTitle').matches(':focus-visible')")
+    assert ev(page, "() => getComputedStyle($('viewTitle')).outlineStyle") == "solid"
 
 
 # --- M-3: Tab wraps inside an open dialog ---
@@ -217,5 +219,5 @@ def test_export_finished_grammar_for_one_switch(page):
     page.click("#cdAll")
     page.check("dialog[open] input[type=checkbox]")
     click_dialog(page, "Download 1 ZIP + manifest")
-    page.wait_for_function("() => !busy && $('status').textContent.startsWith('Export finished')", timeout=10000)
-    assert ev(page, "() => $('status').textContent").startswith("Export finished: 1 switch as one card ZIP plus a manifest")
+    page.wait_for_function("() => !busy && $('status').textContent.startsWith('Downloads requested')", timeout=10000)
+    assert ev(page, "() => $('status').textContent").startswith("Downloads requested for 1 switch as one card ZIP plus a manifest")

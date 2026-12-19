@@ -74,16 +74,19 @@ def test_ports_done_autosaves_at_once_and_unload_flushes_a_pending_autosave(page
 
 
 # --- M7: the import status names the rows that arrived with errors ---
-def test_import_status_names_error_rows(page):
+def test_import_preview_names_error_rows_and_blocks_import(page):
     _real(page, 0)
     ev(page, "() => showView('switches')")
     page.click("#swImport")
     page.wait_for_selector("dialog[open] textarea")
-    page.fill("dialog[open] textarea", "HOSTNAME,MGMT_IP\nSW-A,10.20.30.300\nSW-B,10.20.30.12\nSW-B,10.20.30.13\n")
-    click_dialog(page, "Add to the list")
-    page.wait_for_function("() => $('status').textContent.includes('Imported 3 switches')")
-    status = ev(page, "() => $('status').textContent")
-    assert "3 have errors (rows 1, 2, 3)" in status and "Status column" in status, status
+    page.fill("dialog[open] textarea", "HOSTNAME,MGMT_IP\nSW-A,192.0.2.300\nSW-B,192.0.2.12\nSW-B,192.0.2.13\n")
+    preview = page.inner_text("dialog[open]")
+    assert "MGMT_IP" in preview and "duplicate HOSTNAME" in preview
+    assert all(f"Switch {i} (" in preview for i in range(1, 4))
+    for action in ("Replace the list", "Add to the list"):
+        assert page.get_by_role("button", name=action, exact=True).is_disabled()
+    click_dialog(page, "Cancel")
+    assert ev(page, "() => current().switches.length") == 0
     assert page.problems == []
 
 
@@ -97,6 +100,9 @@ def test_example_header_is_named_in_the_gate_and_the_apply_status(page):
     page.wait_for_function("() => $('status').textContent.includes('Recipe applied')")
     assert "example header line, which blocks export" in ev(page, "() => $('status').textContent")
     ev(page, "() => showView('build')")
+    # A recipe-only duplicate drops the demo identity. Fill it to isolate the header gate.
+    page.fill("#value_HOSTNAME", "LAB-01")
+    page.fill("#value_MGMT_IP", "192.0.2.10")
     # round 12: the checks box names the error with its jump; the gate line only counts it
     assert "example header" in page.inner_text("#checks") and "1 error above" in page.inner_text("#exportWhy")
     assert page.problems == []

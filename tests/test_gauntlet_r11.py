@@ -17,10 +17,11 @@ def _real(page):
 
 # --- (1) one verdict: "Export blocked · …" leads, the check result follows, never "Checks passed" ---
 def test_verdict_leads_while_a_gate_blocks_and_never_ends_in_a_full_stop(page):
-    # example recipe, no baseline (first run): both gates named in the heading
-    t = ev(page, "() => { const n = $('checks').querySelector('.notice'); return [n.querySelector('.notice-head').textContent, n.querySelector('.notice-sub').textContent, n.className]; }")
-    assert t[0] == "Export blocked · example recipe · no firmware baseline" and t[1] == "Checks: 0 errors · 1 note to review"
-    assert "warning" in t[2] and "notice-gated" in t[2]
+    # Practice mode explains both gates once, independently of the configuration checks.
+    assert "Practice mode" in page.inner_text("#exportWhy")
+    assert "firmware baseline" in page.inner_text("#exportWhy")
+    assert page.inner_text("#checks .notice-head") == "Configuration checks · 0 errors · 1 note to review"
+    assert page.is_disabled("#downloadCard")
     # a real recipe with a baseline: "Checks passed · 1 note to review", no full stop, no gate words
     _real(page)
     h = ev(page, "() => $('checks').querySelector('.notice-head').textContent")

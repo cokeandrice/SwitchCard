@@ -50,7 +50,8 @@ function touchAndAutosaveNow() {
 function scheduleAutosave() {
   clearTimeout(autosaveTimer);
   autosaveTimer = null;
-  if (autosavePaused) return;
+  if (autosavePaused || storageGuard || sessionOnly) return;
+  setAutosaveHint("pending");
   autosaveTimer = setTimeout(autosave, AUTOSAVE_DEBOUNCE_MS);
 }
 // Custom SKU presets use null-prototype maps, so user names such as "__proto__" or
@@ -90,34 +91,50 @@ function normalizeCustomSkuPresets(raw) {
   }
   return out;
 }
+// The browser's preset catalog is independent of the project. Import and restore
+// must not replace this setting or publish presets from a private session.
+let presetHead;
 function loadCustomSkuPresetsFromLocal() {
   try {
     const raw = localStorage.getItem(CUSTOM_SKU_PRESETS_KEY);
-    if (!raw) return Object.create(null);
-    return normalizeCustomSkuPresets(JSON.parse(raw));
-  } catch (e) {
+    const presets = raw === null ? Object.create(null) : normalizeCustomSkuPresets(JSON.parse(raw));
+    presetHead = raw;
+    return presets;
+  } catch {
+    presetHead = undefined;
     return Object.create(null);
   }
 }
-function persistCustomSkuPresetsLocal() {
+function persistCustomSkuPresetsLocal(previous) {
+  if (sessionOnly || storageGuard || autosavePaused || !browserCopyUnchanged()) return;
   try {
-    localStorage.setItem(
-      CUSTOM_SKU_PRESETS_KEY,
-      JSON.stringify(cloneCustomSkuPresets(customSkuPresets)),
-    );
-  } catch (e) {
-    /* ignore quota / private mode */
+    const raw = localStorage.getItem(CUSTOM_SKU_PRESETS_KEY);
+    if (presetHead === undefined || raw !== presetHead)
+      return guardBrowserCopy("Browser presets changed or could not be read. Save a separate copy before reloading.");
+    const catalog = raw === null ? Object.create(null) : normalizeCustomSkuPresets(JSON.parse(raw));
+    for (const key of new Set([...Object.keys(previous), ...Object.keys(customSkuPresets)])) {
+      const before = JSON.stringify(previous[key]);
+      if (before === JSON.stringify(customSkuPresets[key])) continue;
+      if (Object.hasOwn(catalog, key) && JSON.stringify(catalog[key]) !== before)
+        return guardBrowserCopy("This preset differs from the browser’s saved version. Save a separate copy before reloading.");
+      if (Object.hasOwn(customSkuPresets, key)) catalog[key] = customSkuPresets[key];
+      else delete catalog[key];
+    }
+    const next = JSON.stringify(catalog);
+    localStorage.setItem(CUSTOM_SKU_PRESETS_KEY, next);
+    presetHead = next;
+  } catch {
+    // The project and autosave still contain the edited preset.
+    presetHead = undefined;
   }
 }
 function setCustomSkuPresets(next, { touchWorkspace = true } = {}) {
+  const previous = customSkuPresets;
   customSkuPresets = cloneCustomSkuPresets(next);
-  persistCustomSkuPresetsLocal();
+  persistCustomSkuPresetsLocal(previous);
   renderSkuPresetOptions();
   updateDeleteSkuPresetButton();
-  if (touchWorkspace) {
-    dirty = true;
-    scheduleAutosave();
-  }
+  if (touchWorkspace) touch();
 }
 function renderSkuPresetOptions() {
   const sel = $("skuPreset");
@@ -177,12 +194,13 @@ function projectPayload() {
     format: CONFIG.PROJECT_FORMAT,
     version: PROJECT_VERSION,
     active,
-    recipes,
+    recipes: recipes.map(copyLiveEvidence),
     // The loaded baseline's record (with fingerprint), or the record the project was opened with
     // when no folder has been loaded yet, so the expectation survives Save project.
     baseline: baseline ? baselineRecord(baseline) : baselineExpected ? { ...baselineExpected } : null,
     teamHints: Array.isArray(teamHints) ? [...teamHints] : [],
     teamPolicies: Array.isArray(teamPolicies) ? [...teamPolicies] : [],
+    ...(policyDraft !== null ? { policyDraft } : {}),
     customSkuPresets: cloneCustomSkuPresets(customSkuPresets),
   };
 }
@@ -210,14 +228,20 @@ function collectDraft() {
 }
 function setAutosaveHint(kind) {
   const el = $("autosaveHint");
-  if (kind === "draft") {
-    el.textContent = "Unapplied draft saved locally";
+  if (storageGuard || sessionOnly) {
+    el.textContent = storageGuard ? "Browser autosave paused" : "Session only";
+    el.hidden = false;
+  } else if (kind === "pending") {
+    el.textContent = "Browser autosave pending";
+    el.hidden = false;
+  } else if (kind === "draft") {
+    el.textContent = "Draft autosaved in browser";
     el.hidden = false;
   } else if (kind === "workspace") {
-    el.textContent = "Workspace saved locally";
+    el.textContent = "Browser autosaved";
     el.hidden = false;
   } else if (kind === "fail") {
-    el.textContent = "Local save unavailable";
+    el.textContent = "Browser autosave unavailable";
     el.hidden = false;
   } else if (kind === "paused") {
     el.textContent = "Autosave paused (previous autosave kept)";
@@ -227,11 +251,15 @@ function setAutosaveHint(kind) {
   }
 }
 function autosavePayload() {
+  const data = projectPayload();
+  // An unadopted folder is evidence for the current session only. Retain the
+  // reference across reloads until the operator explicitly adopts a replacement.
+  if (baselineExpected?.fingerprint) data.baseline = { ...baselineExpected };
   return {
     format: CONFIG.AUTOSAVE_FORMAT,
     release: RELEASE,
     savedAt: new Date().toISOString(),
-    project: projectPayload(),
+    project: data,
     draft: collectDraft(),
     ...(preservedAutosaveRaw ? { preservedAutosaveRaw } : {}),
     ...(parkedDraft != null ? { parkedDraft } : {}),
@@ -251,20 +279,36 @@ function parkedDraftNote(result) {
   return " An unapplied recipe draft" + (result.parkedReason ? " was not loaded because " + result.parkedReason : " from an earlier session is still parked") +
     "; it is kept unchanged as parkedDraft in browser autosave and autosave downloads (re-type it by hand if you need it).";
 }
+// Only a completed browser write makes a reload safe. A download request
+// carries no acknowledgement, so keep the replacement guard independently.
+let protectBrowserWorkspace = false;
 function autosave() {
-  if (autosavePaused) {
+  // A synchronous flush (Save project, Ports, pagehide) owns the debounce too.
+  clearTimeout(autosaveTimer);
+  autosaveTimer = null;
+  if (autosavePaused || storageGuard || sessionOnly) {
     setAutosaveHint("paused");
-    return;
+    return false;
   }
   try {
-    // Finish an interrupted restore (journal in the backup list) before overwriting the current key.
+    // Finish an interrupted restore before overwriting the current key.
     const pending = localStorage.getItem(CONFIG.AUTOSAVE_BACKUP_KEY);
     if (pending && pending.includes('"restoreTransaction"')) loadAutosaveBackups(true);
     const payload = autosavePayload();
-    localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(payload));
-    setAutosaveHint(payload.draft ? "draft" : "workspace");
-  } catch (e) {
+    const next = JSON.stringify(payload);
+    if (!browserCopyUnchanged()) return false;
+    localStorage.setItem(AUTOSAVE_KEY, next);
+    browserHead = next;
+    if (dirty || payload.draft || policyDraft !== null) protectBrowserWorkspace = true;
+    autosaveUnavailable = false;
+    showStorageGuard();
+    setAutosaveHint(payload.draft || policyDraft !== null ? "draft" : "workspace");
+    return true;
+  } catch {
+    autosaveUnavailable = true;
+    showStorageGuard();
     setAutosaveHint("fail");
+    return false;
   }
 }
 function restoreDraftFields(draft) {
@@ -295,8 +339,9 @@ function restoreDraftFields(draft) {
   $("skuPreset").value = "";
   if ($("teamHintsEditor") && typeof draft.teamHintsDraft === "string")
     $("teamHintsEditor").value = draft.teamHintsDraft;
-  if ($("teamPoliciesEditor") && typeof draft.teamPoliciesDraft === "string")
-    $("teamPoliciesEditor").value = draft.teamPoliciesDraft;
+  if (policyDraft === null && typeof draft.teamPoliciesDraft === "string" &&
+      draft.teamPoliciesDraft !== teamPolicies.join("\n")) policyDraft = draft.teamPoliciesDraft;
+  loadPolicyEditor();
   return true;
 }
 // Cleans a single-line input as you type: only pasted zero-width / control characters are
@@ -346,10 +391,12 @@ function quickHash(str) {
 function writeAutosaveBackups(entries, recovery = false) {
   if (!Array.isArray(entries) || entries.length > CONFIG.MAX_AUTOSAVE_BACKUPS + (recovery ? 1 : 0))
     throw Error("Invalid autosave backup list.");
-  localStorage.setItem(CONFIG.AUTOSAVE_BACKUP_KEY, JSON.stringify(entries));
+  const raw = JSON.stringify(entries);
+  localStorage.setItem(CONFIG.AUTOSAVE_BACKUP_KEY, raw);
+  return raw;
 }
-function loadAutosaveBackups(writable = false) {
-  const raw = localStorage.getItem(CONFIG.AUTOSAVE_BACKUP_KEY);
+function loadAutosaveBackups(writable = false, read = (key) => localStorage.getItem(key)) {
+  const raw = read(CONFIG.AUTOSAVE_BACKUP_KEY);
   let entries;
   if (raw !== null) {
     entries = JSON.parse(raw);
@@ -361,48 +408,62 @@ function loadAutosaveBackups(writable = false) {
     // load finds the journal here and completes or rolls back the restore.
     const txn = entries[0] && entries[0].restoreTransaction;
     if (txn) {
-      if (!Array.isArray(txn.previous) || txn.previous.length > CONFIG.MAX_AUTOSAVE_BACKUPS ||
+      if (!Array.isArray(txn.previous) || txn.previous.length > CONFIG.MAX_AUTOSAVE_BACKUPS + 1 ||
           txn.previous.some((b) => !b || typeof b.raw !== "string") || typeof txn.nextRaw !== "string")
         throw Error("Invalid restore journal; stored bytes were kept.");
-      const cur = localStorage.getItem(AUTOSAVE_KEY);
+      const cur = read(AUTOSAVE_KEY);
       const committed = cur === txn.nextRaw;
       const head = entries.slice(0, 1).map(({ restoreTransaction, ...b }) => b)[0];
       let resolved = committed
         ? entries.slice(txn.omitHead ? 1 : 0).map(({ restoreTransaction, ...b }) => b)
         : txn.previous;
-      // If the current autosave is neither the restored bytes nor the bytes that were
-      // there before the restore, another writer replaced it. Keep the pre-restore workspace too
-      // (one extra slot is allowed here; the next new backup trims back to the normal limit).
-      if (!committed && typeof txn.priorHash === "string" && quickHash(cur) !== txn.priorHash &&
-          head && !txn.previous.some((b) => b.raw === head.raw))
+      // The journal can contain an edit that never made it through the debounce.
+      // Keep it on rollback even if the current key still matches the prior key.
+      if (!committed && head.raw !== cur && !txn.previous.some((b) => b.raw === head.raw))
         resolved = [head, ...txn.previous];
-      try { writeAutosaveBackups(resolved, true); }
-      catch (e) {
-        autosavePaused = true;
-        if (writable) throw Error("An interrupted restore could not be finalized; all recovery copies are kept.");
+      // Reading a selector (including a storage event in a second tab) must
+      // never finalize another tab's in-flight transaction.
+      if (writable) {
+        if (localStorage.getItem(CONFIG.AUTOSAVE_BACKUP_KEY) !== raw || localStorage.getItem(AUTOSAVE_KEY) !== cur)
+          throw Error("The recovery copies changed. Try again after checking the browser copy.");
+        try { writeAutosaveBackups(resolved, true); }
+        catch {
+          autosavePaused = true;
+          throw Error("An interrupted restore could not be finalized. All recovery copies are kept.");
+        }
       }
       return resolved;
     }
     return entries;
   }
-  entries = [];
-  for (const k of CONFIG.AUTOSAVE_BACKUP_KEYS) {
-    const old = localStorage.getItem(k);
-    if (old === null) continue;
-    let b;
-    try { b = JSON.parse(old); } catch (e) {}
-    if (!b || typeof b.raw !== "string") b = backupEntry(old, k, "unrecognized legacy backup; raw bytes kept");
-    if (!entries.some((x) => x.raw === b.raw)) entries.push(b);
-  }
-  if (entries.length) {
-    try { writeAutosaveBackups(entries); }
-    catch (e) { if (writable) throw e; return entries; }
-    // Legacy keys are removed only after the complete new list has been written.
-    for (const k of CONFIG.AUTOSAVE_BACKUP_KEYS) {
-      try { localStorage.removeItem(k); } catch (e) { /* the new list is authoritative either way */ }
+  return [];
+}
+const backupStorageKeys = [CONFIG.AUTOSAVE_BACKUP_KEY, CONFIG.LEGACY_AUTOSAVE_BACKUP_KEY, ...CONFIG.AUTOSAVE_BACKUP_KEYS];
+// Previous versions may still be active. Leave their storage intact, including
+// interrupted journals. Offer the distinct sides of a legacy transaction as copies.
+function legacyBackupEntries(read = (key) => localStorage.getItem(key)) {
+  const copies = [];
+  for (const key of backupStorageKeys.slice(1)) {
+    const raw = read(key);
+    if (raw == null) continue;
+    try {
+      const value = JSON.parse(raw);
+      const list = key === CONFIG.LEGACY_AUTOSAVE_BACKUP_KEY ? value : [value];
+      if (!Array.isArray(list) || list.some((b) => typeof b?.raw !== "string")) throw Error();
+      const txn = list[0]?.restoreTransaction;
+      if (txn) {
+        const add = (b) => {
+          if (typeof b?.raw === "string" && !list.some((item) => item.raw === b.raw)) list.push(b);
+        };
+        if (Array.isArray(txn.previous)) txn.previous.forEach(add);
+        add({ raw: txn.nextRaw, from: key, reason: "interrupted legacy restore" });
+      }
+      for (const b of list) copies.push(b);
+    } catch {
+      copies.push(backupEntry(raw, key, "unrecognized older backup, original bytes kept"));
     }
   }
-  return entries;
+  return copies;
 }
 function backupAutosave(raw, fromKey, reason) {
   try {
@@ -415,20 +476,30 @@ function backupAutosave(raw, fromKey, reason) {
   }
 }
 function readAutosaveBackup(slot) {
-  try {
-    return loadAutosaveBackups()[slot || 0] || null;
-  } catch (e) {
-    return null;
-  }
+  return listAutosaveBackups()[slot || 0]?.b || null;
 }
 function listAutosaveBackups() {
-  try { return loadAutosaveBackups().map((b, slot) => ({ slot, b })); }
-  catch (e) { return []; }
+  const list = [];
+  try {
+    for (const b of loadAutosaveBackups()) list.push({ slot: list.length, b, legacy: false });
+  } catch { /* Still offer readable backups from earlier releases. */ }
+  try {
+    for (const b of legacyBackupEntries()) list.push({ slot: list.length, b, legacy: true });
+  } catch { /* A failed legacy read must not hide the current backups. */ }
+  return list;
 }
 function selectedBackupSlot() {
   const el = $("backupSlot");
   const n = el ? parseInt(el.value, 10) : 0;
   return Number.isInteger(n) && n >= 0 ? n : 0;
+}
+// A different tab may insert an entry before its storage event reaches us.
+// Track the displayed bytes so a shifted slot cannot stand in for a chosen copy.
+let displayedBackupRaws = [];
+function backupSelectionMatches(slot, b) {
+  if (b && displayedBackupRaws[slot] === b.raw) return true;
+  refreshBackupButtons();
+  return false;
 }
 function refreshBackupButtons() {
   const list = listAutosaveBackups();
@@ -436,21 +507,25 @@ function refreshBackupButtons() {
   for (const id of ["restoreBackup", "downloadBackup", "backupSlot"]) if ($(id)) $(id).hidden = !any;
   const sel = $("backupSlot");
   if (sel) {
-    const prev = sel.value;
+    const slot = selectedBackupSlot();
+    const previous = displayedBackupRaws[slot];
+    displayedBackupRaws = list.map(({ b }) => b.raw);
     sel.replaceChildren(
-      ...list.map(({ slot, b }) =>
-        option(String(slot), (slot === 0 ? "Newest" : "Older " + slot) + " — " + formatSavedAt(b.backedUpAt)),
+      ...list.map(({ slot, b, legacy }) =>
+        option(String(slot), (legacy ? "Legacy" : slot === 0 ? "Newest" : "Older " + slot) + " — " + formatSavedAt(b.backedUpAt)),
       ),
     );
-    if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+    const moved = displayedBackupRaws[slot] === previous ? slot : displayedBackupRaws.indexOf(previous);
+    if (moved >= 0) sel.selectedIndex = moved;
   }
   if ($("backupInfo")) {
     $("backupInfo").hidden = !any;
-    const b = any ? readAutosaveBackup(selectedBackupSlot()) || list[0].b : null;
-    $("backupInfo").textContent = b
-      ? list.length + " backup(s) of autosaves that were not restored (up to " +
-        CONFIG.MAX_AUTOSAVE_BACKUPS + " kept; new backups replace the oldest, Restore exchanges the selected entry). Selected (" +
-        formatSavedAt(b.backedUpAt) + "): " + String(b.reason || "")
+    const selected = list[selectedBackupSlot()] || list[0];
+    $("backupInfo").textContent = selected
+      ? list.length + " backup(s) available. Up to " + CONFIG.MAX_AUTOSAVE_BACKUPS +
+        " current backups plus legacy copies. " +
+        (selected.legacy ? "Restore copies this legacy backup and keeps the original." : "Restore exchanges the selected entry.") +
+        " Selected (" + formatSavedAt(selected.b.backedUpAt) + "): " + String(selected.b.reason || "")
       : "";
   }
 }
@@ -460,28 +535,50 @@ async function restoreAutosave() {
     key = AUTOSAVE_KEY;
   try {
     raw = localStorage.getItem(AUTOSAVE_KEY);
-    if (!raw && localStorage.getItem(CONFIG.LEGACY_AUTOSAVE_READ_KEY) !== "1") {
+    browserHead = raw;
+    if (raw === null && localStorage.getItem(CONFIG.LEGACY_AUTOSAVE_READ_KEY) !== "1") {
       for (const k of CONFIG.LEGACY_AUTOSAVE_KEYS) {
+        if (k === "switchcard-autosave-v20" && localStorage.getItem("switchcard-autosave-v20-read") === "1") continue;
         const v = localStorage.getItem(k);
-        if (v) {
+        if (v !== null) {
           raw = v;
           key = k;
           break;
         }
       }
-      // One-time read: never offered again (a backup copy is kept if it is not restored).
-      if (raw) localStorage.setItem(CONFIG.LEGACY_AUTOSAVE_READ_KEY, "1");
+      // Only mark legacy data as read after the new copy or recovery backup succeeds.
     }
   } catch (e) {
-    return { status: "failed", reason: "browser storage is not readable", backedUp: false };
+    guardBrowserCopy("Browser storage could not be read. Workspace autosave is paused to protect earlier work.");
+    return { status: "failed", reason: "browser storage is not readable", backedUp: false, fromBackup: false };
   }
-  if (!raw) return null;
-  return restoreAutosaveRaw(raw, key, { fromBackup: false });
+  try {
+    const pending = localStorage.getItem(CONFIG.AUTOSAVE_BACKUP_KEY);
+    if (pending && pending.includes('"restoreTransaction"')) loadAutosaveBackups(true);
+  } catch {
+    guardBrowserCopy("The recovery journal could not be finalized. Save a separate copy before reloading.");
+  }
+  if (raw === null) return null;
+  const result = await restoreAutosaveRaw(raw, key, { fromBackup: false });
+  if (key !== AUTOSAVE_KEY && result.backedUp) markLegacyImported();
+  return result;
 }
 async function restoreAutosaveRaw(raw, key, opts) {
   const fromBackup = !!(opts && opts.fromBackup);
+  // An old slot can be replaced or cleared while the v22 slot stays empty.
+  // Check it on both paths, including before a declined import creates a backup.
+  const sourceUnchanged = () => {
+    if (fromBackup) return true;
+    try {
+      if (localStorage.getItem(AUTOSAVE_KEY) === browserHead &&
+          (key === AUTOSAVE_KEY || (localStorage.getItem(key) === raw &&
+            localStorage.getItem(CONFIG.LEGACY_AUTOSAVE_READ_KEY) !== "1"))) return true;
+    } catch { /* Protect unreadable storage too. */ }
+    guardBrowserCopy("Browser data changed or could not be read during restore. Reload before saving here.");
+    return false;
+  };
   const fail = (status, reason) => {
-    const backedUp = fromBackup ? true : backupAutosave(raw, key, reason);
+    const backedUp = fromBackup || (sourceUnchanged() && !storageGuard && backupAutosave(raw, key, reason));
     if (!backedUp) autosavePaused = true;
     return { status, reason, key, backedUp, fromBackup };
   };
@@ -510,7 +607,7 @@ async function restoreAutosaveRaw(raw, key, opts) {
     // Restoring a backup: this one dialog also says what happens to the work on screen, so no
     // second "Replace the current workspace?" follows (operator round 8).
     let body = fromBackup
-      ? found + " Restore it replaces the current workspace; the current workspace and any unapplied draft are kept in the newest backup. Nothing is deleted."
+      ? found + " Restoring replaces the current workspace. Your current work and any unapplied draft will be backed up. You will be asked before an older backup is removed."
       : found;
     if (!fromBackup) {
       // What the autosave holds, and what each choice does with it. Declining keeps a backup copy:
@@ -546,7 +643,11 @@ async function restoreAutosaveRaw(raw, key, opts) {
     return fail("declined", "unmatched port assignments were not accepted");
   const result = { status: "restored", ...parsed, meta, key, fromBackup, askedReplace,
     migrationNotes: parsed.p._migrationNotes.slice() };
-  if (!(opts && opts.prepareOnly)) commitRestoredWorkspace(result);
+  if (!(opts && opts.prepareOnly)) {
+    if (!sourceUnchanged()) return fail("failed", "the browser copy changed during restore");
+    try { replaceWorkspace(result, null, "boot"); }
+    catch (e) { return fail("failed", "the editor could not open this workspace: " + String(e.message || e)); }
+  }
   return result;
 }
 // Unwraps any saved workspace (plain project, autosave wrapper or backup envelope) and
@@ -574,26 +675,6 @@ function parseWorkspaceFile(data) {
   return { p, draft, parkedDraft, parkedReason,
     preservedAutosaveRaw: wrapped && typeof data.preservedAutosaveRaw === "string" ? data.preservedAutosaveRaw : null };
 }
-function commitRestoredWorkspace(result) {
-  const p = result.p;
-  recipes = p.recipes;
-  active = recipes.some((r) => r.id === p.active) ? p.active : recipes[0].id;
-  baseline = null;
-  dirty = false;
-  editorPending = false;
-  preservedAutosaveRaw = result.preservedAutosaveRaw || null;
-  parkedDraft = result.parkedDraft != null ? result.parkedDraft : null;
-  teamHints = Array.isArray(p.teamHints) ? [...p.teamHints] : [];
-  teamPolicies = Array.isArray(p.teamPolicies) ? [...p.teamPolicies] : [];
-  baselineExpected = p.baseline ? { ...p.baseline } : null;
-  prefillBaselineFields();
-  customSkuPresets = Object.assign(
-    Object.create(null),
-    loadCustomSkuPresetsFromLocal(),
-    normalizeCustomSkuPresets(p.customSkuPresets),
-  );
-  persistCustomSkuPresetsLocal();
-}
 function stripNestedPreserved(raw) {
   try {
     const o = JSON.parse(raw);
@@ -604,25 +685,34 @@ function stripNestedPreserved(raw) {
   } catch (e) {}
   return raw;
 }
+// Keep the pending edit eligible for pagehide while a restore question is open.
+let restorePendingEdit = false;
 async function restoreSelectedBackup() {
-  // Restores the selected backup and keeps the current workspace (with any unapplied draft) as
-  // a backup in its place. Order matters: validate and confirm first, then write the backup
-  // list, then the current autosave; memory changes only after both writes succeeded.
-  // Autosave is paused and any queued write cancelled for the duration.
+  if (storageGuard || sessionOnly) return message("Workspace autosave is paused. Download a copy or reload before restoring a backup.");
+  const wasPaused = autosavePaused;
+  restorePendingEdit = !!autosaveTimer && !wasPaused;
   clearTimeout(autosaveTimer);
   autosaveTimer = null;
-  const wasPaused = autosavePaused;
   autosavePaused = true;
-  let stage = "validation", entries, result, nextRaw;
+  let stage = "validation", originalList, journal;
   try {
     const slot = selectedBackupSlot();
-    entries = loadAutosaveBackups(true);
-    const b = entries[slot];
-    if (!b) throw Error("No autosave backup found.");
-    result = await restoreAutosaveRaw(b.raw, b.from || "backup", { fromBackup: true, prepareOnly: true });
+    const entries = loadAutosaveBackups(true);
+    const snapshot = new Map(backupStorageKeys.map((key) => [key, localStorage.getItem(key)]));
+    originalList = snapshot.get(CONFIG.AUTOSAVE_BACKUP_KEY);
+    const legacy = slot >= entries.length;
+    const b = legacy ? legacyBackupEntries((key) => snapshot.get(key))[slot - entries.length] : entries[slot];
+    if (!backupSelectionMatches(slot, b)) throw Error("the backup list changed. Select the backup again");
+    const result = await restoreAutosaveRaw(b.raw, b.from || "backup", { fromBackup: true, prepareOnly: true });
     if (result.status !== "restored") throw Error(result.reason);
     if (!result.askedReplace && !(await confirmReplaceUnsavedWork("autosave backup"))) throw Error("you cancelled");
-    const stored = localStorage.getItem(AUTOSAVE_KEY);
+    const checkCopies = () => {
+      if (!browserCopyUnchanged()) throw Error("another tab changed the browser copy");
+      if (backupStorageKeys.some((key) => localStorage.getItem(key) !== snapshot.get(key)))
+        throw Error("the backup list changed. Select the backup again");
+    };
+    checkCopies();
+    const stored = browserHead;
     const live = autosavePayload();
     // If the stored autosave differs from what is on screen, keep its exact bytes too.
     let same = false;
@@ -630,42 +720,57 @@ async function restoreSelectedBackup() {
       const prior = JSON.parse(stored);
       same = JSON.stringify(prior.project) === JSON.stringify(live.project) &&
         JSON.stringify(prior.draft || null) === JSON.stringify(live.draft || null) &&
+        JSON.stringify(prior.parkedDraft ?? null) === JSON.stringify(live.parkedDraft ?? null) &&
         (prior.preservedAutosaveRaw || null) === (live.preservedAutosaveRaw || null);
     } catch (e) {}
     // Keep ONE level only: a nested preservedAutosaveRaw inside the stored bytes is
     // dropped (it is an older workspace already covered by the backup ring), so sizes stay bounded.
     if (stored && !same) live.preservedAutosaveRaw = stripNestedPreserved(stored);
-    const { _migrationNotes, ...project } = result.p;
-    nextRaw = JSON.stringify({ format: CONFIG.AUTOSAVE_FORMAT, release: RELEASE,
-      savedAt: new Date().toISOString(), project, draft: result.draft,
-      ...(result.preservedAutosaveRaw ? { preservedAutosaveRaw: stripNestedPreserved(result.preservedAutosaveRaw) } : {}),
-      ...(result.parkedDraft != null ? { parkedDraft: result.parkedDraft } : {}) });
     const saved = backupEntry(same ? stored : JSON.stringify(live), AUTOSAVE_KEY, "replaced by restoring an autosave backup (live workspace and draft)");
-    // The selected slot becomes current; all other slots survive. The journal lives in the same key.
     const omitHead = saved.raw === b.raw;
     const remaining = entries.filter((x, i) => i !== slot && x.raw !== saved.raw);
+    // A legacy copy has no slot in the current ring to exchange. Never evict a
+    // current backup without letting the operator download it first.
+    if (legacy && !omitHead && remaining.length >= CONFIG.MAX_AUTOSAVE_BACKUPS) {
+      const drop = remaining.length - CONFIG.MAX_AUTOSAVE_BACKUPS + 1;
+      if (!await confirmDialog("Make room for the current workspace?",
+        "Restoring this legacy copy replaces the oldest " + drop + " current backup(s). Cancel to download them first. The legacy original stays in place.",
+        { ok: "Replace oldest", danger: true })) throw Error("you cancelled");
+      remaining.length -= drop;
+    }
     const next = omitHead ? remaining : [saved, ...remaining];
-    saved.restoreTransaction = { previous: entries, nextRaw, omitHead, priorHash: quickHash(stored) };
-    stage = "preservation";
-    writeAutosaveBackups([saved, ...remaining], true); // MUST succeed before memory or current autosave changes.
-    stage = "current autosave write";
-    localStorage.setItem(AUTOSAVE_KEY, nextRaw);
-    stage = "committed";
-    // Both sides are now durable. If the cleanup write fails, the journal stays for the next load.
-    delete saved.restoreTransaction;
-    let finalized = true;
-    try { writeAutosaveBackups(next, true); } catch (e) { finalized = false; }
-    commitRestoredWorkspace(result);
-    renderAll();
-    loadEditor();
-    applyRestoredResult(result, "autosave backup");
+    stage = "editor preview";
+    replaceWorkspace(result, null, "backup", () => {
+      // Serialize the rendered, migrated workspace using the current schema.
+      const nextRaw = JSON.stringify(autosavePayload());
+      checkCopies();
+      stage = "preservation";
+      const restoreTransaction = { previous: entries, nextRaw, omitHead, priorHash: quickHash(stored) };
+      journal = writeAutosaveBackups([{ ...saved, restoreTransaction }, ...remaining], true);
+      stage = "current autosave write";
+      if (!browserCopyUnchanged() || localStorage.getItem(CONFIG.AUTOSAVE_BACKUP_KEY) !== journal)
+        throw Error("another tab changed the recovery copies");
+      localStorage.setItem(AUTOSAVE_KEY, nextRaw);
+      browserHead = nextRaw;
+      stage = "committed";
+    });
+    // Both sides are durable. Leave an interrupted journal for recovery if needed.
+    let finalized = false;
+    try {
+      if (localStorage.getItem(CONFIG.AUTOSAVE_BACKUP_KEY) === journal) {
+        writeAutosaveBackups(next, true);
+        finalized = true;
+      }
+    } catch { /* The journal retains both copies. */ }
     autosavePaused = !finalized;
+    autosaveUnavailable = false;
+    showStorageGuard();
     if (!finalized) setAutosaveHint("paused");
     message($("status").textContent +
-      (omitHead ? " The selected backup already matched the current workspace; its duplicate slot was removed." : " Current workspace and any unapplied draft were kept in the newest backup.") +
-      " The selected entry became the current autosave; other distinct backups were kept." +
-      (stored && !same ? " Different prior autosave bytes are included in that download as preservedAutosaveRaw." : "") +
-      (finalized ? "" : " Backup cleanup could not be written; recovery journal is kept and autosave is paused. Retry Restore or reload to finalize."));
+      (omitHead ? " The selected backup already matched the current workspace." : " Current workspace and any unapplied draft were kept in the newest backup.") +
+      (legacy ? " The original legacy backup is unchanged." : " The selected entry became current. Other distinct backups were kept.") +
+      (stored && !same ? " Earlier autosave bytes are included as preservedAutosaveRaw." : "") +
+      (finalized ? "" : " Backup cleanup could not be confirmed. Autosave is paused. Reload to check the backups."));
     refreshBackupButtons();
     return true;
   } catch (e) {
@@ -676,20 +781,27 @@ async function restoreSelectedBackup() {
         ". The previous workspace and all other backups are kept. Autosave is paused; reload to show the restored workspace.");
       return false;
     }
-    // If the second write failed, put the original list back. If rollback also fails,
-    // its complete bytes remain in restoreTransaction.previous (readable on next load).
+    // Restore the exact prior list only if this is still our journal.
     let rollbackKept = false;
     if (stage === "current autosave write") {
-      try { writeAutosaveBackups(entries, true); } catch (rollbackError) { rollbackKept = true; }
+      try {
+        if (localStorage.getItem(CONFIG.AUTOSAVE_BACKUP_KEY) !== journal) throw Error();
+        if (originalList === null) localStorage.removeItem(CONFIG.AUTOSAVE_BACKUP_KEY);
+        else localStorage.setItem(CONFIG.AUTOSAVE_BACKUP_KEY, originalList);
+      } catch { rollbackKept = true; }
     }
-    // Validation and preservation failures changed nothing, so the previous pause state is kept.
-    autosavePaused = stage === "validation" || stage === "preservation" ? wasPaused : true;
+    autosavePaused = wasPaused || !!storageGuard || stage === "current autosave write";
+    showStorageGuard();
     if (autosavePaused) setAutosaveHint("paused");
+    else if (restorePendingEdit) scheduleAutosave();
+    else setAutosaveHint(browserHead ? (editorPending || policyDraft !== null ? "draft" : "workspace") : "");
     message("Autosave backup was NOT restored (" + stage + "): " + String(e.message || e).replace(/\.+$/, "") +
-      ". Current in-memory workspace, draft and stored autosave were kept unchanged. " +
-      (rollbackKept ? "All original backups are kept in the recovery journal in browser storage; Download remains available. " : "Original backups were kept. ") +
-      (autosavePaused ? "Autosave is paused; Save project or download backups before clearing storage, or retry Restore." : "No pending autosave write remains; the next edit resumes autosave."));
+      ". Current workspace and draft kept. " +
+      (rollbackKept ? "Backup cleanup is unconfirmed. Check your recovery copies. " : "") +
+      (autosavePaused ? "Autosave is paused. Save a separate copy or retry Restore." : ""));
     return false;
+  } finally {
+    restorePendingEdit = false;
   }
 }
 function showOnboarding() {
@@ -712,8 +824,48 @@ function option(v, t) {
   o.textContent = t;
   return o;
 }
+// One grammar for discovery, required inputs, rendering and the editor. Offsets are
+// textarea offsets (end exclusive). Lines and columns are 1-based, including CRLF input.
+function recipeTokens(text) {
+  const tokens = [];
+  let line = 1, start = 0, next = text.indexOf("\n");
+  function advance(to) {
+    while (next !== -1 && next < to) {
+      line++;
+      start = next + 1;
+      next = text.indexOf("\n", start);
+    }
+  }
+  for (const m of text.matchAll(/{{\s*([A-Z][A-Z0-9_]*)\s*}}/g)) {
+    advance(m.index);
+    const token = { key: m[1], start: m.index, end: m.index + m[0].length, line, col: m.index - start + 1 };
+    advance(token.end);
+    token.endLine = line;
+    tokens.push(token);
+  }
+  return tokens;
+}
 function keys(t) {
-  return [...new Set([...t.matchAll(/{{\s*([A-Z][A-Z0-9_]*)\s*}}/g)].map((m) => m[1]))];
+  return [...new Set(recipeTokens(t).map((token) => token.key))];
+}
+// Substitution is single-pass. Values (including '$&' and nested block text) are literal.
+// A preview can collect origins as each piece is emitted, independently of the output.
+function expandRecipeTokens(text, values, tokens, trace) {
+  let out = "", at = 0, line = 1;
+  for (const token of tokens) {
+    const literal = text.slice(at, token.start);
+    const value = Object.hasOwn(values, token.key) ? String(values[token.key]) : "{{" + token.key + "}}";
+    out += literal + value;
+    if (trace) {
+      if (literal) trace(literal, line);
+      trace(value, token.line, token.key);
+    }
+    at = token.end;
+    line = token.endLine;
+  }
+  const tail = text.slice(at);
+  if (trace && (tail || !tokens.length)) trace(tail, line);
+  return out + tail;
 }
 // Device fields that will actually be emitted: placeholders in the main template plus
 // those in role templates used by at least one port. Unused roles are ignored.

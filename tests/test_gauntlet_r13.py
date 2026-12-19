@@ -66,7 +66,8 @@ def test_grid_ip_keeps_an_inner_space_typed_key_by_key(page):
     ev(page, "() => showView('cards')")
     assert page.is_disabled('#cdRows tr[data-row="%s"] button.cd-card' % ids[1])
     stub_downloads(page)
-    page.click("#cdAll")
+    assert page.is_disabled("#cdAll")
+    ev(page, "() => exportCardsBulk('all')")
     page.wait_for_timeout(200)
     assert page.locator("dialog[open]").count() == 0 and downloads(page) == []
     assert "Rows with errors" in page.inner_text("#cdGates")
@@ -147,7 +148,7 @@ def test_status_never_covers_card_rows_after_a_bulk_export(page):
         page.click("#cdText")
         page.check("dialog[open] input[type=checkbox]")
         click_dialog(page, "Download ZIP")
-        page.wait_for_function("() => !$('status').hidden && $('status').textContent.startsWith('Export finished')")
+        page.wait_for_function("() => !$('status').hidden && $('status').textContent.startsWith('Downloads requested')")
         hidden = []
         for i in ids:
             sel = '#cdRows tr[data-row="%s"] button.cd-card' % i

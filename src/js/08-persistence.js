@@ -111,7 +111,7 @@ function validateProject(p) {
   if (
     !p ||
     p.format !== CONFIG.PROJECT_FORMAT ||
-    ![1, 2, 3, 4, 5].includes(p.version) ||
+    ![1, 2, 3, 4, 5, 6].includes(p.version) ||
     !Array.isArray(p.recipes) ||
     !p.recipes.length ||
     p.recipes.length > MAX_RECIPES
@@ -122,6 +122,14 @@ function validateProject(p) {
   for (const r of p.recipes) {
     if (!r || typeof r !== "object")
       throw Error("The project contains an invalid recipe.");
+    // Reject malformed commands before ensureRoles can substitute a default.
+    if (r.roles !== undefined && (!r.roles || typeof r.roles !== "object" || Array.isArray(r.roles) ||
+      ROLE_NAMES.some((k) => Object.hasOwn(r.roles, k) && typeof r.roles[k] !== "string")))
+      throw Error("The project contains an invalid port role template.");
+    if (p.version >= 3 && ROLE_NAMES.some((k) => typeof r.roles?.[k] !== "string")) {
+      if (p.version >= 6) throw Error("The project is missing a port role template.");
+      migrationNotes.push("Missing legacy port role templates were filled with defaults. Review every role before export.");
+    }
     migrateRecipe(r, { allowLegacyCli, notes: migrationNotes });
   }
   if (p.baseline && p.baseline.model === "IE3400") {
@@ -165,6 +173,8 @@ function validateProject(p) {
       )
     )
       throw Error("The project contains an invalid recipe.");
+    validateFieldSpecs(r);
+    portTools.validateRecipe(r);
     // Reject control characters (CR/LF/tab) in saved port VLANs; normalize
     // valid trunk lists to canonical comma-joined form. Applies to project open,
     // team package import and autosave restore (all go through validateProject).
@@ -197,7 +207,9 @@ function validateProject(p) {
     const textIssue = recipeTextIssue(r);
     if (textIssue) throw Error(rname + ": " + textIssue + " Fix the file and reload.");
     sanitizeRecipeFields(r, migrationNotes, rname);
-    validateSwitchRows(r, migrationNotes, rname); // switch list (v0.8.0): optional
+    validateSwitchRows(r, migrationNotes, rname);
+    validateCardJobs(r, migrationNotes);
+    validateFieldTests(r, migrationNotes); // switch list (v0.8.0): optional
     // Export history (v0.7.0): optional; every entry must be self-consistent or it is dropped.
     if (r.exports !== undefined) {
       if (!r.exports || typeof r.exports !== "object" || Array.isArray(r.exports)) {
@@ -315,31 +327,23 @@ function validateProject(p) {
   if (p.teamPolicies === undefined || p.teamPolicies === null) p.teamPolicies = [];
   else if (!Array.isArray(p.teamPolicies) || !p.teamPolicies.every((x) => typeof x === "string"))
     throw Error("Invalid teamPolicies in project.");
-  const cleanPolicies = p.teamPolicies
-    .map((h) => sanitizeSingleLine(h).text.trim())
-    .filter(Boolean)
-    .map((h) => h.slice(0, CONFIG.MAX_TEAM_POLICY_CHARS));
-  if (
-    cleanPolicies.length > CONFIG.MAX_TEAM_POLICIES ||
-    cleanPolicies.length !== p.teamPolicies.length ||
-    cleanPolicies.some((h, i) => h !== p.teamPolicies[i])
-  )
-    migrationNotes.push(
-      "Team policy rules cleaned (max " + CONFIG.MAX_TEAM_POLICIES + " lines × " + CONFIG.MAX_TEAM_POLICY_CHARS + " characters, no control characters)" +
-        (cleanPolicies.length > CONFIG.MAX_TEAM_POLICIES ? "; kept the first " + CONFIG.MAX_TEAM_POLICIES + " of " + cleanPolicies.length : "") + ".",
-    );
-  p.teamPolicies = cleanPolicies.slice(0, CONFIG.MAX_TEAM_POLICIES);
+  if (p.teamPolicies.length > CONFIG.MAX_TEAM_POLICIES ||
+      p.teamPolicies.some((s) => s.trim().length > CONFIG.MAX_TEAM_POLICY_CHARS || singleLineBad(s)))
+    throw Error("Team policy limit exceeded or control characters found. Correct the source rules before importing.");
+  p.teamPolicies = p.teamPolicies.map((s) => s.trim()).filter(Boolean);
+  if (p.policyDraft !== undefined && (typeof p.policyDraft !== "string" || p.policyDraft.length > MAX_TEMPLATE_CHARS))
+    throw Error("Invalid team policy draft in project.");
   // baseline.fingerprint (v0.7.0) is optional; an invalid one is dropped with a note.
   if (p.baseline && p.baseline.fingerprint !== undefined) {
     const fp = p.baseline.fingerprint;
-    const hex64 = (x) => /^[0-9a-f]{64}$/.test(String(x || ""));
+    const hex64 = (x) => typeof x === "string" && /^[0-9a-f]{64}$/.test(x);
     const okShape =
       fp && typeof fp === "object" && !Array.isArray(fp) && hex64(fp.digest) &&
       Number.isInteger(fp.fileCount) && fp.fileCount >= 0 && Number.isInteger(fp.totalBytes) && fp.totalBytes >= 0 &&
       (fp.files === undefined ||
         (Array.isArray(fp.files) && fp.files.length <= CONFIG.MAX_FINGERPRINT_FILES &&
           fp.files.every((f) => f && typeof f.path === "string" && !singleLineBad(f.path) && Number.isInteger(f.size) && f.size >= 0 && hex64(f.sha256))));
-    if (!okShape) {
+    if (!okShape || !consistentInventory(fp, p.version, migrationNotes)) {
       migrationNotes.push("The baseline fingerprint in the file was invalid and was dropped.");
       delete p.baseline.fingerprint;
     } else {
@@ -357,43 +361,86 @@ function validateProject(p) {
   }
   return p;
 }
+// Stage the candidate synchronously, including the actual editor and preview.
+// Keep the old objects (and their undo history and firmware blobs) until both
+// rendering and any required durable write have succeeded. No timer can run
+// during this section, and only explicit preset edits write the browser catalog.
+function replaceWorkspace(result, attached, source, commit) {
+  const before = {
+    recipes, active, baseline, baselineExpected, lastProjectCopy, dirty, protectBrowserWorkspace,
+    editorPending, preservedAutosaveRaw, parkedDraft, teamHints, teamPolicies, policyDraft, customSkuPresets,
+    view: currentView, draft: collectDraft(), model: $("baseModel").value, label: $("baseVersion").value,
+    sku: $("skuPreset").value, portSource: $("interfaces").dataset.portSource,
+    portReference: $("interfaces").dataset.portReference, swSelectedId, swGridKey,
+  };
+  const p = result.p;
+  try {
+    recipes = p.recipes;
+    active = result.draft?.recipeId ?? (recipes.some((r) => r.id === p.active) ? p.active : recipes[0].id);
+    baseline = attached;
+    baselineExpected = p.baseline ? { ...p.baseline } : null;
+    lastProjectCopy = "";
+    if (attached && baselineExpected?.fingerprint && attached.fingerprint)
+      attached.compare = compareFingerprints(baselineExpected.fingerprint, attached.fingerprint);
+    dirty = editorPending = false;
+    protectBrowserWorkspace = source !== "file";
+    preservedAutosaveRaw = result.preservedAutosaveRaw || null;
+    parkedDraft = result.parkedDraft ?? null;
+    teamHints = [...p.teamHints];
+    teamPolicies = [...p.teamPolicies];
+    policyDraft = typeof p.policyDraft === "string" ? p.policyDraft : null;
+    customSkuPresets = Object.assign(Object.create(null),
+      source === "boot" ? before.customSkuPresets : null, normalizeCustomSkuPresets(p.customSkuPresets));
+    prefillBaselineFields();
+    renderAll();
+    loadEditor();
+    if (source === "file") {
+      tab(false);
+      if (result.draft) restorePendingDraft(result.draft);
+    } else if (source === "backup") applyRestoredResult(result, "autosave backup");
+    // Boot applies its draft and status after restoreAutosave returns.
+    if (commit) commit();
+  } catch (error) {
+    ({ recipes, active, baseline, baselineExpected, lastProjectCopy, dirty, protectBrowserWorkspace,
+      editorPending, preservedAutosaveRaw, parkedDraft, teamHints, teamPolicies, policyDraft, customSkuPresets } = before);
+    try {
+      renderAll();
+      loadEditor();
+      if (before.draft) {
+        restoreDraftFields(before.draft);
+        $("skuPreset").value = before.sku;
+        $("interfaces").dataset.portSource = before.portSource || "";
+        $("interfaces").dataset.portReference = before.portReference || "";
+        renderPreview();
+      }
+      $("baseModel").value = before.model;
+      $("baseVersion").value = before.label;
+      swSelectedId = before.swSelectedId;
+      swGridKey = before.swGridKey;
+      showView(before.view);
+    } catch {
+      guardBrowserCopy("Could not refresh the previous editor. Autosave is paused. Save a separate copy before reloading.");
+    }
+    throw error;
+  }
+}
 async function acceptProject(p, b, restoredFile = null) {
-  // Caller must validateProject first. Do not re-validate here — a second pass
-  // would clear _migrationNotes after legacy CLI was already migrated.
+  // Caller validates once to retain the original migration notes.
   const notes = Array.isArray(p._migrationNotes) ? p._migrationNotes.slice() : [];
-  // Never silently drop unmatched ports on open/package load.
   if (!(await confirmAndDropUnmatchedPorts(p.recipes, "open")))
     throw Error("Open cancelled — unmatched port assignments were not accepted.");
-  recipes = p.recipes;
-  active = recipes.some((r) => r.id === p.active) ? p.active : recipes[0].id;
-  baseline = b;
-  dirty = false;
-  editorPending = false;
-  preservedAutosaveRaw = restoredFile && restoredFile.preservedAutosaveRaw || null;
-  parkedDraft = restoredFile && restoredFile.parkedDraft != null ? restoredFile.parkedDraft : null;
-  teamHints = Array.isArray(p.teamHints) ? [...p.teamHints] : [];
-  teamPolicies = Array.isArray(p.teamPolicies) ? [...p.teamPolicies] : [];
-  baselineExpected = p.baseline ? { ...p.baseline } : null;
-  if (b && baselineExpected && baselineExpected.fingerprint && b.fingerprint) b.compare = compareFingerprints(baselineExpected.fingerprint, b.fingerprint);
-  prefillBaselineFields();
-  customSkuPresets = normalizeCustomSkuPresets(p.customSkuPresets);
-  persistCustomSkuPresetsLocal();
-  renderAll();
-  loadEditor();
-  tab(false);
-  if (restoredFile && restoredFile.draft) restorePendingDraft(restoredFile.draft);
+  replaceWorkspace({ ...restoredFile, p }, b, "file");
   scheduleAutosave();
   return notes;
 }
 async function confirmReplaceUnsavedWork(kind) {
-  if (!(dirty || editorPending)) return true;
+  if (!(dirty || editorPending || policyDraft !== null || protectBrowserWorkspace)) return true;
   return confirmDialog(
     "Replace the current workspace?",
-    "You have unsaved changes" +
+    (dirty || editorPending ? "You have unsaved changes" : "This browser may hold your only copy") +
       (editorPending ? " (including an unapplied recipe draft)" : "") +
-      ". Opening this " +
-      (kind || "file") +
-      " will replace the current workspace. Continue?",
+      (policyDraft !== null ? " (including a team policy draft)" : "") +
+      ". Opening this " + (kind || "file") + " will replace the current workspace. Continue?",
     { ok: "Open and replace" },
   );
 }

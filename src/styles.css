@@ -1089,7 +1089,7 @@ details[open] > summary::before {
   transform: rotate(90deg);
 }
 summary:hover {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .hint-summary {
   display: flex;
@@ -2925,35 +2925,30 @@ button.gate-jump:focus-visible {
    width in proportion so no gap dwarfs the others; the table scrolls in its box below 680 px. */
 #cdTable {
   table-layout: fixed;
-  min-width: 680px;
+  min-width: 916px;
 }
-#cdTable th:nth-child(1) {
-  width: 46px;
-}
-#cdTable th:nth-child(2) {
-  width: 20%;
-}
-#cdTable th:nth-child(3) {
-  width: 15%;
-}
-#cdTable th:nth-child(4) {
-  width: 14%;
-}
-/* The fifth column (Last export) takes the rest: "changed › since 2026-10-08 14:05" whole from
-   the 900 px window up. */
-#cdTable th:nth-child(6) {
-  width: 104px;
-}
-#cdTable.is-blocked th:nth-child(6) {
-  width: 164px; /* room for the "blocked" word beside the disabled button */
-}
+/* Keep each status and the action inside its own column. Smaller screens scroll
+   inside the table, while labels and reasons wrap at ordinary word boundaries. */
+#cdTable th:nth-child(1) { width: 46px; }
+#cdTable th:nth-child(2) { width: 18%; }
+#cdTable th:nth-child(3) { width: 15%; }
+#cdTable th:nth-child(4) { width: 13%; }
+#cdTable th:nth-child(5) { width: 18%; }
+#cdTable th:nth-child(6) { width: 17%; }
+#cdTable th:nth-child(7) { width: 12%; }
 #cdTable td,
 #cdTable th {
   padding: 7px 8px;
 }
-#cdTable th {
-  white-space: nowrap;
+#cdTable th, #cdTable tr td:not(.num), #cdTable td .pill, #cdTable td small {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
+#cdTable td:last-child .cd-gate {
+  display: block;
+  margin: 0 0 3px;
+}
+#cdTable td:last-child button { white-space: normal; max-width: 100%; }
 #cdTable td:first-child,
 #cdTable th:first-child {
   padding-left: 12px;
@@ -3242,4 +3237,1686 @@ button.finding-link:focus-visible {
   .flash {
     animation: none;
   }
+}
+
+/* Offline handoff and media verification */
+.verify-tools, .card-plan, .batch-plan, .cd-filters, .baseline-record {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin: 12px 0; min-width: 0;
+}
+.card-plan { justify-content: space-between; border-top: 1px solid var(--line); padding-top: 10px; margin-bottom: 0; }
+.card-plan .batch-plan { margin: 0; }
+#cdEstimate, #cdVisible, #fieldStatus, #mediaHealth, #buildEvidence { font-size: 13.5px; overflow-wrap: anywhere; }
+.verify-tools label, .batch-plan label, .cd-filters label { margin: 0; }
+.verify-tools select, .cd-filters input { width: auto; min-width: 135px; max-width: 100%; flex: 1 1 240px; }
+.batch-plan select, .cd-filters select { width: auto; max-width: 100%; }
+#mediaHealth { flex: 1 0 100%; }
+#mediaHealth p { margin: 4px 0; }
+.baseline-record button {min-width:0}
+#fieldRecord { padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--line); }
+#fieldRecord > summary { font-weight: 600; color: var(--accent-text); }
+.field-record-form label { display: block; margin-top: 14px; }
+#verificationResult {max-height: 240px; overflow: auto; overflow-wrap: anywhere}
+#cdTable td.cd-files { white-space: normal; }
+#cdTable .cd-files small { display: block; font-size: 12.5px; margin-top: 2px; }
+#cdTable .cd-files .pill { font-size: 13px; }
+#buildEvidence:empty { display: none; }
+@media(max-width:600px) {
+  .verify-tools .filebutton { flex:1 1 110px; }
+  .batch-plan { max-width:100%; }
+  #cdBatch { flex: 1 1 120px; }
+  .verify-tools select, .cd-filters input { min-width:0; }
+}
+
+/* Scope is visible wherever a Build field can change a fleet. */
+.ownership {
+  margin: 10px 0 14px;
+  padding: 12px 14px;
+  background: var(--info-bg);
+  border: 1px solid var(--info-line);
+  border-radius: var(--radius-sm);
+  font-size: .88rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ownership .actions { margin: 8px 0 0; }
+.scope-count { color: var(--muted); margin-left: .5rem; font-size: .76rem; font-weight: 400; }
+.scope-changes details { padding: .5rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.scope-diff { padding: .75rem; color: var(--pre-text); background: var(--pre-bg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.field-hint { color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+.field-check { display: flex; align-items: center; gap: 8px; margin-block: 10px; }
+.field-check input { width: auto; }
+#fieldOptions { width: 100%; min-height: 6rem; }
+
+
+#storageNotice { margin: 0 0 14px; overflow-wrap: anywhere; }
+#storageReason { display: block; }
+#storageNotice .actions { margin-bottom: 0; }
+
+/* SC-09 / SC-11 / SC-12 / SC-27 / SC-36 — Build port strip, review and row ownership */
+.sc-ports {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg2);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.sc-port-bar,
+.sc-port-description-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sc-port-bar > :is(input, select) {
+  width: auto;
+  flex: 1 1 120px;
+  min-width: 0;
+  max-width: 100%;
+}
+.sc-port-bar > :is(button, select, input),
+.sc-port-options .sc-port-trunk {
+  padding-inline: 10px;
+  font-size: 13px;
+}
+.sc-port-bar > button {
+  white-space: normal;
+}
+.sc-port-bar > #portProfile {
+  flex-basis: 200px;
+}
+.sc-port-profile {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.sc-ports .sc-port-select {
+  margin: 0;
+}
+.sc-port-select .sc-port-bar {
+  margin: 6px 0;
+}
+.sc-ports small,
+.sc-port-form small,
+.sc-port-review small {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+#portStrip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+  gap: 6px;
+}
+#portStrip button {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  padding: 8px 4px;
+  white-space: normal;
+  border-bottom: 3px solid var(--cell-line);
+}
+#portStrip button > span {
+  font: 600 13px var(--mono);
+  overflow-wrap: anywhere;
+}
+#portStrip button.sc-port-link {
+  border-bottom-color: var(--warn);
+}
+#portStrip button.sc-port-link small,
+#portProtected,
+.sc-port-alert {
+  color: var(--warn);
+}
+#portStrip button[aria-pressed="true"] {
+  background: var(--accent-dim);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+#portCount,
+.sc-port-own-count {
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+}
+#portCount {
+  margin-left: auto;
+}
+#ports tr.sc-port-selected {
+  background: var(--accent-glow);
+}
+#ports .sc-port-uplink {
+  align-items: center;
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  min-height: 24px;
+}
+#ports .sc-port-uplink input {
+  margin: 0;
+}
+.sc-port-options {
+  width: 112px;
+  overflow-wrap: anywhere;
+}
+.sc-port-options .sc-port-trunk,
+.sc-port-description-actions button {
+  color: var(--accent-text);
+  padding: 4px 7px;
+  font-size: 12px;
+  min-height: 28px;
+  white-space: normal;
+}
+.sc-port-options .sc-port-trunk {
+  width: 100%;
+  margin-top: 4px;
+}
+.sc-port-source {
+  display: block;
+  color: var(--muted);
+  margin: 3px 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.sc-port-description-actions {
+  gap: 4px;
+  min-width: 202px;
+}
+.sc-port-form,
+.sc-port-review,
+.sc-port-remap {
+  padding: 5px;
+  overflow-wrap: anywhere;
+}
+.sc-port-form,
+.sc-port-pair,
+.sc-port-marks,
+.sc-port-diff {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.sc-port-form label {
+  margin: 0;
+}
+.sc-port-form label > span {
+  display: block;
+  margin-bottom: 4px;
+}
+.sc-port-form pre {
+  max-height: 138px;
+}
+.sc-port-form .sc-port-error:empty {
+  display: none;
+}
+.sc-port-review p,
+.sc-port-form p {
+  margin: 4px 0;
+}
+.sc-port-review .sc-port-error,
+.sc-port-form .sc-port-error {
+  color: var(--err);
+}
+.sc-port-marks {
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+}
+.sc-port-remap .sc-port-alert {
+  white-space: pre-line;
+}
+.sc-port-remap .sc-port-suggest {
+  margin-bottom: 10px;
+  white-space: normal;
+}
+.sc-port-diff {
+  margin-top: 12px;
+}
+.sc-port-diff pre {
+  margin-top: 5px;
+  max-height: 298px;
+}
+.sc-port-diff > :first-child pre {
+  border-color: var(--err-line);
+}
+.sc-port-diff > :last-child pre {
+  border-color: var(--ok-line);
+}
+dialog:has(.sc-port-form, .sc-port-review, .sc-port-remap) :is(.dialog-actions, h2) {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 660px) {
+  .sc-port-diff,
+  .sc-port-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* --- Recipe workbench, local template assistant and preview tracing (SC-04/17/32/33/38) --- */
+.recipe-preview-tools,
+.recipe-editor-head,
+.rw-actions,
+.rw-bar,
+.rw-resize,
+.rw-path {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.recipe-preview-tools {
+  justify-content: flex-end;
+  gap: 6px;
+}
+#recipeTraceToggle,
+#recipeWide,
+#recipeHeaderHelp button,
+#recipeWorkbench button:not(.rw-link),
+#recipeTrace button:not(.rw-link) {
+  font-size: 13px;
+  min-height: 32px;
+  padding: 4px 10px;
+  white-space: normal;
+}
+#recipeTraceToggle {
+  color: var(--accent-text);
+  background: transparent;
+  border-color: transparent;
+  min-height: 24px;
+  padding: 2px 4px;
+  font-size: 12px;
+}
+#recipeTraceToggle:hover,
+#recipeTraceToggle[aria-expanded="true"],
+#rwModes button[aria-pressed="true"] {
+  background: var(--accent-dim);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+#recipeHeaderHelp,
+#rwProblem {
+  font-size: 13px;
+  padding: 10px 12px;
+  margin-top: 10px;
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius-sm);
+  background: var(--warn-bg);
+  color: var(--warn);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+#recipeHeaderHelp button {
+  display: block;
+  margin-top: 6px;
+}
+#recipeHeaderHelp {
+  white-space: normal;
+}
+#maintain.rw-wide > .grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+#maintain.rw-wide > .grid > :first-child {
+  display: none;
+}
+#recipeWorkbench {
+  --rw-height: clamp(260px, 42vh, 600px);
+  overflow-wrap: anywhere;
+}
+.rw-bar {
+  border-block: 1px solid var(--line);
+  padding-block: 10px;
+}
+#rwName {
+  flex: 1 1 200px;
+  font-size: 14px;
+}
+.rw-resize {
+  gap: 6px;
+  margin: 0 8px 0 0;
+}
+#recipeWorkbench #rwSplit {
+  width: 100px;
+  padding: 0;
+  min-height: 24px;
+  height: 24px;
+  accent-color: var(--accent);
+}
+.rw-split {
+  display: grid;
+  grid-template-columns: var(--rw-columns, minmax(0, 1fr) minmax(0, 1fr));
+  gap: 16px;
+}
+.rw-split > div,
+#recipeWorkbench select,
+.rw-actions input {
+  min-width: 0;
+}
+.rw-actions {
+  margin: 10px 0;
+  gap: 6px;
+}
+.rw-actions input {
+  flex: 1 1 110px;
+}
+#recipeWorkbench .rw-actions input,
+#recipeTrace .rw-actions input {
+  font: 13px var(--mono);
+  min-height: 32px;
+  height: 32px;
+  padding: 0 8px;
+}
+#rwModes button {
+  flex: 1 1 auto;
+}
+#recipeWorkbench #rwEditorHost textarea,
+#rwOutput,
+#rwDiff,
+#rwChecks {
+  display: block;
+  height: var(--rw-height) !important; /* Override the compact editor's auto-grow measurement. */
+  min-height: 0;
+  max-height: none;
+  overflow: auto;
+  resize: none;
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font: 13px/20px var(--mono);
+  tab-size: 2;
+}
+#recipeWorkbench pre::before,
+#recipeWorkbench pre::after {
+  display: none;
+}
+#recipeWorkbench pre {
+  padding-block: 10px;
+}
+#recipeWorkbench #rwOutput {
+  padding-left: 5ch;
+  counter-reset: rw-line;
+}
+#rwOutput .pl {
+  position: relative;
+  display: block;
+}
+#rwOutput .pl::before {
+  counter-increment: rw-line;
+  content: counter(rw-line);
+  position: absolute;
+  left: -5ch;
+  width: 4ch;
+  text-align: right;
+  color: var(--faint);
+  user-select: none;
+}
+#rwChecks {
+  font: 14px/1.5 var(--font);
+  background: var(--bg2);
+}
+#rwChecks ul {
+  padding-left: 18px;
+}
+#rwChecks li {
+  margin-bottom: 8px;
+}
+#recipeWorkbench .rw-bad {
+  color: var(--err);
+}
+#recipeWorkbench[aria-busy="true"] :is(#rwModes, #rwOutput, #rwDiff, #rwChecks, #rwTrace, #rwMeter, #rwRows) {
+  opacity: 0.55;
+}
+#rwEditNote,
+#rwMeter,
+#rwAssistantNote,
+#rwVerdict,
+.rw-save-note {
+  display: block;
+  margin-top: 6px;
+  font-size: 13px;
+}
+#rwImpact {
+  margin: 6px 0 10px;
+}
+#recipeAssistant {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+#rwRows,
+#rwSuggestions,
+.rw-path {
+  max-height: 160px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+#recipeAssistant h3 {
+  margin: 12px 0 6px;
+  font-size: 14px;
+}
+#recipeAssistant pre {
+  max-height: 280px;
+}
+#recipeAssistant label {
+  margin-top: 12px;
+}
+#rwCandidate,
+#rwRendered {
+  height: 240px;
+}
+#recipeTrace,
+#rwTrace {
+  margin: 6px 0;
+  scroll-margin-bottom: 120px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg2);
+  font-size: 13px;
+}
+#recipeTrace .rw-actions,
+#rwTrace .rw-actions {
+  margin: 0;
+}
+#recipeTrace input,
+#rwTrace input {
+  flex: 0 1 9ch;
+}
+.rw-path {
+  gap: 4px;
+  margin-top: 3px;
+  max-height: 100px;
+}
+.rw-path span,
+button.rw-link {
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  min-height: 26px;
+  line-height: 1.45;
+  margin: 2px;
+  padding: 3px 7px;
+  background: var(--accent-dim);
+  color: var(--accent-text);
+  color: color-mix(in srgb, var(--accent-text), var(--text) 20%);
+  border: 0;
+  border-radius: 5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.rw-path span {
+  background: var(--card2);
+  color: var(--muted);
+}
+button.rw-link:hover {
+  background: var(--accent-dim);
+  text-decoration: underline;
+}
+@media screen {
+  :is(#preview, #rwOutput) .pl:hover {
+    background: var(--accent-glow);
+  }
+  :is(#preview, #rwOutput) .pl.rw-highlight {
+    background: var(--accent-dim);
+    box-shadow: inset 2px 0 var(--accent);
+  }
+}
+@media (max-width: 1120px) {
+  #recipeWorkbench #rwModes button {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 760px) {
+  .rw-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rw-resize {
+    display: none;
+  }
+  #recipeEditor,
+  #recipeAssistant {
+    scroll-margin-top: calc(var(--header-h) + 146px);
+  }
+}
+@media print {
+  #recipeTraceToggle,
+  #recipeTrace,
+  #recipeWide,
+  #recipeWorkbench,
+  #recipeHeaderHelp,
+  .rw-link {
+    display: none !important;
+  }
+}
+
+/* CSV templates, import reviews and paste ranges · SC-03/13/14/28/31 */
+.sc-csv-template,
+.sc-csv-actions,
+.sc-csv-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.sc-csv-template {
+  padding-top: 10px;
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.sc-csv-template select {
+  width: auto;
+  max-width: 100%;
+}
+.sc-csv-tools,
+.sc-csv-template,
+.sc-csv-options > label {
+  min-width: 0;
+}
+.sc-csv-options > label {
+  flex: 1 1 160px;
+}
+.sc-csv-options select {
+  width: 100%;
+  margin-top: 4px;
+}
+.sc-csv-actions:has(button:not([hidden])) {
+  margin-top: 8px;
+}
+.sc-csv-body,
+.sc-csv-build {
+  overflow-wrap: anywhere;
+}
+.sc-csv-body > p {
+  font-size: 13px;
+  margin: 0 0 8px;
+}
+.sc-csv-body > textarea {
+  min-height: 6em;
+  max-height: 26vh;
+  margin: 6px 0;
+  font: 13px/1.45 var(--mono);
+}
+.sc-csv-body .sw-import-summary,
+.sc-csv-body details,
+.sc-csv-review {
+  margin-top: 8px;
+}
+.sc-csv-body summary {
+  font-size: 13px;
+}
+.sc-csv-counts {
+  color: var(--accent-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.sc-csv-scroll {
+  max-height: 32vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--field-bg);
+}
+.sc-csv-scroll table {
+  min-width: 0;
+  width: 100%;
+}
+.sc-csv-scroll th,
+.sc-csv-scroll td {
+  padding: 7px 10px;
+  text-align: left;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sc-csv-scroll th {
+  position: sticky;
+  top: 0;
+  background: var(--card2);
+  white-space: nowrap;
+}
+.sc-csv-scroll td {
+  font-family: var(--mono);
+  min-width: 7ch;
+}
+.sc-csv-scroll tr:last-child td {
+  border-bottom: 0;
+}
+.sc-csv-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.sc-csv-dialog .dialog-actions,
+dialog:has(.sc-csv-body) .dialog-actions {
+  flex-wrap: wrap;
+}
+.sc-csv-dialog .dialog-actions > button {
+  transition: none;
+}
+@media (max-width: 1380px) {
+  .sw-toolbar > .tool-group.sc-csv-tools {
+    padding-left: 0;
+    border-left: 0;
+  }
+}
+@media (max-width: 720px) {
+  dialog.sc-csv-dialog .dialog-body {
+    max-height: clamp(140px, 100vh - 200px, 72vh);
+  }
+  .sc-csv-dialog .dialog-actions > button,
+  .sc-csv-template > button,
+  .sc-csv-tools > button {
+    flex: 1 1 auto;
+    white-space: normal;
+  }
+  .sc-csv-template select {
+    flex: 1 1 220px;
+    min-width: 0;
+  }
+}
+
+/* --- Switches fleet review, routing domains and duplicate preview (SC-07/08/10/29/30) --- */
+#swFleetTools {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+#swFleetTools .fleet-controls,
+#swFleetTools .fleet-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#swFleetTools .fleet-actions {
+  margin-left: auto;
+}
+#swFleetTools #swSearch {
+  flex: 1 1 222px;
+  min-width: 0;
+  font-size: 14px;
+}
+#swFleetTools #swFilter {
+  width: auto;
+  max-width: 100%;
+}
+#swFleetTools button,
+#swFleetTools select {
+  padding-inline: 12px;
+  font-size: 14px;
+}
+#swMatchCount {
+  margin: 8px 0 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+#swDomainInfo {
+  margin: -4px 0 10px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#swTable input.fleet-inactive {
+  background: var(--card2);
+  border-color: var(--line2);
+}
+#swNotes {
+  margin-top: 10px;
+  padding: 10px 12px;
+  color: var(--warn);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-line);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+#swNotes p {
+  margin: 0;
+}
+#swNotes details,
+#swNotes p + p {
+  margin-top: 4px;
+}
+#swNotes details[open],
+#swCopyPreview ol,
+.fleet-dialog ul {
+  max-height: 12rem;
+  overflow: auto;
+}
+.fleet-dialog {
+  overflow-wrap: anywhere;
+}
+.fleet-dialog p {
+  margin: 0 0 12px;
+}
+.fleet-dialog p:last-child {
+  margin-bottom: 0;
+}
+.fleet-dialog .fleet-copy-fields {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
+  gap: 12px;
+  align-items: end;
+  margin: 12px 0;
+}
+.fleet-dialog .fleet-caution {
+  color: var(--warn);
+}
+.fleet-dialog .fleet-error {
+  color: var(--err);
+}
+#swCopyPreview {
+  border-top: 1px solid var(--line2);
+  padding-top: 12px;
+}
+.fleet-dialog .fleet-retained,
+#swCopyPreview details.fleet-caution {
+  margin-bottom: 10px;
+}
+#swCopyPreview .fleet-range,
+#swCopyPreview ol {
+  margin-top: 6px;
+  font-family: var(--mono);
+  color: var(--accent-text);
+}
+@media (max-width: 680px) {
+  #swFleetToolbar .tool-group,
+  #swFleetToolbar .tool-group > span {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  #swFleetToolbar select {
+    max-width: 100%;
+  }
+  #swFleetTools .fleet-actions {
+    margin-left: 0;
+    flex-basis: 100%;
+  }
+  #swFleetTools #swSearch {
+    flex-basis: 100%;
+  }
+  .fleet-dialog .fleet-copy-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --- Workarea · SC-18–23, SC-35: header, Build, view navigation and fleet readability --- */
+.sc-workarea {
+  scroll-padding-top: var(--wa-inset, 76px);
+  scroll-padding-bottom: var(--wa-footer, 0px);
+}
+.sc-workarea header {
+  min-height: 64px;
+  padding: 9px max(18px, (100% - 1568px) / 2);
+  gap: 18px;
+}
+.sc-workarea header .mark {
+  display: grid;
+  place-items: center;
+  color: var(--on-accent);
+}
+.sc-workarea header svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.sc-workarea .mark svg {
+  width: 22px;
+  height: 22px;
+}
+.sc-workarea #releaseLabel {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  letter-spacing: normal;
+}
+.wa-project,
+.sc-workarea header .right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wa-project {
+  margin-right: auto;
+}
+.wa-project .filebutton {
+  color: var(--accent-text);
+  border-color: var(--accent-text);
+}
+.sc-workarea header .right {
+  max-width: none;
+  gap: 16px;
+  min-width: 0;
+}
+.wa-local {
+  max-width: 25em;
+  overflow-wrap: anywhere;
+}
+.wa-local .autosave {
+  display: block;
+  white-space: normal;
+}
+.wa-local .autosave::before {
+  content: none;
+}
+.sc-workarea .theme-pick {
+  margin: 0;
+  font-size: 13px;
+}
+.sc-workarea .theme-pick select {
+  height: 34px;
+  font-size: inherit;
+}
+.sc-workarea .shell {
+  padding: 16px 16px 32px;
+  overflow-wrap: anywhere;
+}
+.sc-workarea .app {
+  gap: 16px;
+}
+.sc-workarea .rail button {
+  white-space: normal;
+  text-align: left;
+  align-items: start;
+  justify-content: center;
+  padding: 11px 9px;
+}
+.sc-workarea .rail-name,
+.sc-workarea .rail .chip {
+  min-width: 0;
+  max-width: 100%;
+}
+.sc-workarea .top {
+  margin-bottom: 12px;
+}
+.sc-workarea #viewSubtitle {
+  margin: 0;
+  font-size: 14px;
+}
+.sc-workarea #viewTitle {
+  width: fit-content;
+  font-size: 24px;
+}
+.sc-workarea :is(summary, #waOutput, #swPanelTitle, .wa-jump, .wa-row-link):focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 3px;
+}
+.wa-demo {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  font-size: 14px;
+  font-weight: 600;
+  background: var(--info-bg);
+  border-left: 3px solid var(--info);
+}
+
+/* Keep recipe and identity in reading order, independent of the order of template tokens. */
+.sc-workarea #build .grid {
+  gap: 16px;
+}
+.sc-workarea #build .grid > div:first-child > .card {
+  padding: 16px;
+  margin-bottom: 12px;
+}
+.wa-recipe {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+}
+.wa-recipe > :is(#recipe, .wa-about, #onboarding) {
+  grid-column: 1 / -1;
+}
+.wa-recipe #setup {
+  grid-area: 1 / 2;
+  margin-bottom: 12px;
+}
+.wa-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.wa-heading h2,
+.wa-heading label {
+  margin: 0;
+}
+.wa-heading label {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+.wa-recipe #setup,
+.wa-jump,
+.wa-row-link {
+  color: var(--accent-text);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--line2);
+  padding: 5px 0;
+  border: none;
+  background: transparent;
+  min-height: 30px;
+}
+.wa-recipe #setup:hover,
+.wa-jump:hover,
+.wa-row-link:hover {
+  text-decoration-color: currentColor;
+}
+.wa-jump {
+  display: none;
+}
+.wa-about,
+.wa-recipe #onboarding details {
+  margin: 0;
+  font-size: 13.5px;
+}
+.wa-about {
+  margin-top: 6px;
+}
+.wa-about summary {
+  color: var(--muted);
+  font-weight: 500;
+}
+.wa-about #waRecipeMode {
+  color: var(--text);
+  font-weight: 650;
+}
+.wa-about #recipeInfo {
+  margin-top: 6px;
+}
+.wa-recipe #onboarding {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0 0;
+  margin: 6px 0 -4px;
+  border: none;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+}
+.wa-recipe #onboarding summary,
+.sc-workarea #waColumns summary {
+  color: var(--accent-text);
+}
+.wa-recipe #waSample {
+  margin: 6px 8px 4px 0;
+}
+.wa-recipe #onboarding small {
+  display: block;
+}
+.wa-recipe #waShowGuide {
+  display: none;
+}
+.wa-recipe:has(#onboarding[hidden]) #waShowGuide {
+  display: inline-flex;
+  max-width: 100%;
+  white-space: normal;
+}
+.wa-recipe #dismissOnboarding {
+  min-height: 30px;
+  width: 30px;
+  padding: 0;
+  flex: none;
+  font-size: 20px;
+  font-weight: 400;
+  color: var(--muted);
+  border: 0;
+  background: transparent;
+}
+.wa-recipe #dismissOnboarding:hover {
+  background: var(--btn-hover);
+}
+.wa-device .fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 156px), 1fr));
+  gap: 0 12px;
+}
+.wa-device .field {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 10px;
+}
+@supports (grid-template-rows: subgrid) {
+  .wa-device .field {
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    align-items: start;
+  }
+  .wa-device .field label {
+    align-self: end;
+  }
+}
+.wa-device label {
+  font-size: 13px;
+}
+.wa-device .actions {
+  margin-top: 4px;
+}
+.wa-device p {
+  margin: 7px 0 0;
+  line-height: 1.35;
+}
+.sc-workarea #build small {
+  font-size: 13px;
+}
+.sc-workarea #saveWorkPanel p strong {
+  display: inline;
+}
+.sc-workarea .previewhead {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.sc-workarea #previewMeter {
+  font-size: 13px;
+}
+.sc-workarea .wa-practice #exportWhy {
+  margin: 6px 0 0;
+  padding: 5px 12px;
+  background: var(--accent-glow);
+  border: 0;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 var(--radius-sm) 0 0;
+}
+.wa-practice .gate-head {
+  font-size: 14px;
+  color: var(--accent-text);
+}
+.wa-practice .gate-fix {
+  margin-left: auto;
+  background: var(--card);
+}
+.wa-requirements {
+  order: 2;
+  flex-basis: 100%;
+}
+.sc-workarea .wa-practice #checks .notice {
+  margin: 0 0 8px;
+  border-radius: 0 0 var(--radius-sm) 0;
+  padding: 6px 12px;
+}
+.wa-practice #checks .notice-foot {
+  font-size: 12.5px;
+  margin-top: 3px;
+}
+.sc-workarea .wa-practice #exportNote {
+  display: none;
+}
+.sc-workarea #build .pane-foot .actions {
+  margin-top: 10px;
+}
+.sc-workarea #build .pane-foot button:not(.gate-fix, .gate-jump) {
+  padding-inline: 9px;
+}
+.sc-workarea :is(.pane-foot, .sw-toolbar) button:disabled {
+  color: var(--faint);
+}
+
+/* The list owns horizontal scrolling. Keep the # and hostname on opaque surfaces, including
+   selected/error states. The status between them scrolls out before the name meets the number. */
+.sc-workarea .sw-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-width: 0;
+  container-type: inline-size;
+}
+.sc-workarea .sw-main > :is(.scroll, .sw-empty) {
+  width: 100%;
+  min-width: 0;
+}
+.sc-workarea .sw-main > .scroll-hint {
+  margin: 0;
+  flex: 1 1 240px;
+  font-size: 12.5px;
+}
+.sc-workarea #waColumns {
+  margin: 0;
+  max-width: 100%;
+}
+.sc-workarea :is(.sw-none #waColumns, #waColumns[hidden]) {
+  display: none;
+}
+.sc-workarea #waColumns[open] {
+  width: 100%;
+}
+.wa-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 6px 12px;
+  padding: 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.wa-options label {
+  margin: 0;
+  min-height: 28px;
+  cursor: pointer;
+}
+.sc-workarea .sw-main > .scroll.more-left {
+  mask-image: none;
+}
+.sc-workarea .sw-main > .scroll.more-right {
+  mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent);
+}
+.sc-workarea .sw-main > .scroll.more-right:focus-within {
+  mask-image: none;
+}
+.sc-workarea #swTable {
+  --wa-num: 36px;
+  --wa-host: clamp(150px, 17.3cqi, 184px);
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.sc-workarea #swTable :is(th:first-child, td.num, .c-HOSTNAME) {
+  position: sticky;
+  z-index: 2;
+  background-color: var(--bg2);
+}
+.sc-workarea #swTable :is(th:first-child, td.num) {
+  left: 0;
+  padding-inline: 6px 2px;
+  min-width: var(--wa-num);
+  width: var(--wa-num);
+}
+.sc-workarea #swTable .c-HOSTNAME {
+  left: var(--wa-num);
+  padding-right: 5px;
+  border-right: 1px solid var(--line2);
+}
+.sc-workarea #swTable tr.selected > :is(.num, .c-HOSTNAME) {
+  background-image: linear-gradient(var(--accent-dim), var(--accent-dim));
+}
+.sc-workarea #swTable tr.selected > :is(.num, .c-HOSTNAME)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-block: 2px solid var(--accent);
+  pointer-events: none;
+}
+.sc-workarea #swTable tr.row-bad.selected > :is(.num, .c-HOSTNAME)::after {
+  border-color: var(--text);
+}
+.sc-workarea #swTable tr.row-bad > :is(.num, .c-HOSTNAME) {
+  background-image: linear-gradient(var(--err-bg), var(--err-bg));
+}
+.sc-workarea #swTable tr.selected.row-bad > :is(.num, .c-HOSTNAME) {
+  background-color: color-mix(in srgb, var(--text) 9%, var(--bg2));
+}
+.sc-workarea #swTable td input[data-key="HOSTNAME"] {
+  width: var(--wa-host);
+  padding-inline: 5px;
+  font-size: 13px;
+  font-weight: 600;
+}
+/* Ellipsize the shared prefix when the name is longer than its field. Normal LTR editing. */
+.sc-workarea #swTable td input.wa-tail:not(:focus) {
+  direction: rtl;
+  text-align: left;
+}
+.sc-workarea #swTable tr.defaults td[data-key] {
+  max-width: 15em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sc-workarea #swTable tr.defaults td.c-HOSTNAME {
+  max-width: var(--wa-host);
+}
+/* Use the width remaining after the identity, address and action columns.
+   The side panel and the navigation can change that width independently. */
+@media (min-width: 861px) {
+  .sc-workarea #swTable td input[data-key="SITE"],
+  .sc-workarea #swTable tr.defaults td.c-SITE {
+    max-width: clamp(100px, 100cqi - var(--wa-host) - 616px, 126px);
+  }
+}
+/* The defaults label spans both leading columns. Do not let a value show under #. */
+.sc-workarea #swTable tr.defaults td:first-child {
+  position: sticky;
+  left: 0;
+  background-color: var(--bg2);
+  padding-left: 7px;
+}
+.sc-workarea .more-left #swTable tr.defaults td:first-child {
+  text-indent: -10em;
+}
+.sc-workarea #swTable :is(.num, .pill-quiet .st-notes, td.status .st-what, .defaults td) {
+  font-size: 12.5px;
+}
+.sc-workarea #swTable tr.selected .pill-quiet,
+.sc-workarea #swTable .pill-quiet .st-notes {
+  color: var(--muted);
+}
+.sc-workarea #swTable tr.selected .st-notes {
+  color: var(--text);
+}
+/* In an error row the selection, row and pill tints stack. Keep red legible on all three. */
+.sc-workarea #swTable tr.selected.row-bad :is(.num, .pill-bad, .st-what, input.cell-bad),
+.sc-workarea #swTable tr.selected.row-bad input.cell-bad::placeholder {
+  color: color-mix(in srgb, var(--err) 78%, var(--text));
+}
+.sc-workarea #swTable tr.sw-detail > td > * {
+  position: sticky;
+  left: 12px;
+  width: calc(100cqi - 28px);
+  max-width: calc(100cqi - 28px);
+}
+.sc-workarea #swTable .sw-detail-actions {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.sc-workarea #swTable tr.sw-detail .sw-detail-title {
+  font-size: 14px;
+}
+.sc-workarea #swPanelTitle,
+.sc-workarea .wa-menu-name {
+  overflow-wrap: anywhere;
+}
+.wa-back {
+  display: none;
+}
+@media (max-width: 1200px) {
+  .sc-workarea #swPanel:has(.sw-panel-actions:not([hidden])) .wa-back {
+    display: inline-flex;
+    margin: -6px 0 8px;
+  }
+}
+.sc-workarea .sw-row-menu {
+  min-width: min(192px, 92vw);
+  max-width: min(320px, 92vw);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+}
+.wa-menu-name {
+  padding: 4px 8px 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.sc-workarea :is(.sw-toolbar, .sw-template, .sw-add, .tool-group, .bulk-group, .actions > *, .row > *) {
+  max-width: 100%;
+}
+.sc-workarea :is(.sw-toolbar, .sw-template, .sw-add, .tool-group, .bulk-group) {
+  min-width: 0;
+}
+.sc-workarea #switches .sw-toolbar :is(button, select) {
+  padding-inline: 10px;
+}
+.sc-workarea #switches .tool-label {
+  font-size: 12px;
+}
+@media (min-width: 981px) {
+  .sc-workarea .app {
+    grid-template-columns: 176px minmax(0, 1fr);
+  }
+  .sc-workarea .rail-col {
+    max-height: calc(100vh - var(--header-h) - 24px);
+    overflow: auto;
+  }
+}
+@media (min-width: 981px) and (max-height: 760px) {
+  .sc-workarea .wa-practice #preview {
+    line-height: 18px;
+  }
+}
+@media (min-width: 1201px) {
+  .sc-workarea #build .grid {
+    grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+  }
+  .sc-workarea #swPanel {
+    max-height: calc(100vh - var(--header-h) - 24px);
+    overflow: auto;
+  }
+}
+@media (min-width: 1201px) and (max-width: 1366px) {
+  .sc-workarea .sw-layout:not(.sw-none) {
+    grid-template-columns: minmax(0, 1fr) 286px;
+  }
+  .sc-workarea #switches .sw-toolbar :is(button, select) {
+    font-size: 13px;
+    padding-inline: 8px;
+  }
+  .sc-workarea #switches .tool-group {
+    gap: 6px;
+  }
+}
+@media (min-width: 1300px) {
+  /* Centre the Ports dialog between the rail and the live preview, including on wide monitors. */
+  .sc-workarea dialog.dlg.dlg-ports[open] {
+    --wa-gutter: max(16px, (100% - 1568px) / 2);
+    --wa-side: 308px;
+    left: calc(var(--wa-gutter) + 176px + 16px);
+    right: calc(var(--wa-gutter) + var(--wa-side) + 12px);
+    width: min(840px, 100% - 2 * var(--wa-gutter) - 204px - var(--wa-side));
+  }
+}
+@media (min-width: 1300px) and (max-width: 1366px) {
+  .sc-workarea dialog.dlg.dlg-ports[open] {
+    --wa-side: 286px;
+  }
+}
+@media (max-width: 980px) {
+  .sc-workarea .rail {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .sc-workarea .rail button {
+    flex-direction: column;
+    padding: 7px 9px;
+  }
+  .wa-nav-extra {
+    display: none;
+  }
+  .wa-jump {
+    display: inline-flex;
+    align-items: center;
+  }
+  .sc-workarea .rail-col {
+    gap: 4px;
+    background: var(--bg);
+  }
+  .sc-workarea .rail-col #status {
+    max-height: min(110px, 20vh);
+  }
+}
+@media (max-width: 760px) {
+  .sc-workarea header {
+    position: static;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .sc-workarea header .right {
+    display: contents;
+  }
+  .sc-workarea header .theme-pick {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .wa-project,
+  .wa-local {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+  .wa-local {
+    text-align: left;
+    max-width: none;
+  }
+  .wa-local .autosave {
+    display: inline;
+  }
+  .wa-local .autosave::before {
+    content: " · ";
+  }
+  .wa-project > * {
+    flex: 1 1 0;
+    padding-inline: 7px;
+    white-space: normal;
+  }
+  .sc-workarea .shell {
+    padding: 10px 12px 24px;
+  }
+  .sc-workarea :is(.rail, .grid, .app) {
+    gap: 10px;
+  }
+  .sc-workarea .rail {
+    gap: 2px;
+  }
+  .sc-workarea :is(.sw-template, .bulk-group) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+    gap: 6px;
+  }
+  .sc-workarea :is(.sw-template, .bulk-group) :is(button, select, input[type="text"]) {
+    width: 100%;
+    min-width: 0;
+  }
+  .sc-workarea .sw-add {
+    flex-wrap: wrap;
+  }
+  .sc-workarea :is(.actions, .sw-toolbar, .bulk, .row, .dialog-actions, .sw-empty) :is(button, .filebutton) {
+    max-width: 100%;
+    white-space: normal;
+  }
+  .sc-workarea .actions.even > * {
+    flex-basis: 130px;
+  }
+  .sc-workarea .dialog-actions {
+    flex-wrap: wrap;
+  }
+  .sc-workarea .ed-apply {
+    margin-inline: -14px;
+    padding-inline: 14px;
+  }
+  .sc-workarea #cdTable td:nth-child(2) {
+    white-space: normal;
+  }
+}
+@media (max-width: 600px) {
+  .sc-workarea .rail {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sc-workarea .rail button {
+    min-height: 36px;
+    padding: 6px 9px;
+  }
+  .sc-workarea .rail .chip {
+    font-size: 12px;
+  }
+  .sc-workarea #viewTitle {
+    font-size: 22px;
+  }
+  .sc-workarea .wa-heading {
+    gap: 3px 10px;
+    margin-bottom: 8px;
+  }
+  .wa-recipe {
+    display: block;
+  }
+  .wa-recipe #setup {
+    margin: 4px 0 0;
+  }
+  .wa-recipe .wa-about {
+    margin: 0;
+  }
+  .sc-workarea #build .grid > div:first-child > .card {
+    padding: 12px;
+  }
+  .sc-workarea .wa-device .fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sc-workarea :is(.tool-group, .cd-toolbar, .cd-toolbar > button) {
+    width: 100%;
+  }
+  .sc-workarea .tool-group.tool-end {
+    width: auto;
+  }
+  .sc-workarea #switches .sw-add {
+    display: grid;
+    grid-template-columns: 60px minmax(0, 1fr);
+    width: 100%;
+  }
+  .sc-workarea #swTable {
+    --wa-host: clamp(128px, 34vw, 148px);
+    --wa-site: max(100px, 100cqi - var(--wa-host) - var(--wa-num) - 24px);
+  }
+  /* A long inherited site must still fit in the editable space beside the frozen columns. */
+  .sc-workarea #swTable td input[data-key="SITE"],
+  .sc-workarea #swTable tr.defaults td.c-SITE {
+    max-width: var(--wa-site);
+  }
+  .sc-workarea .sw-main > .scroll-hint {
+    text-align: left;
+  }
+}
+@media (max-width: 380px) {
+  .sc-workarea .theme-pick > span {
+    display: none;
+  }
+  .sc-workarea header .brand {
+    gap: 7px;
+  }
+  .sc-workarea #swTable {
+    --wa-num: 32px;
+  }
+}
+@media (max-width: 980px) and (max-height: 520px) {
+  .sc-workarea header,
+  .sc-workarea .rail-col {
+    position: static;
+  }
+}
+@media (forced-colors: active) {
+  .sc-workarea #swTable tr.selected,
+  .sc-workarea :focus-visible {
+    outline: 2px solid Highlight;
+  }
+  .sc-workarea #swTable input.cell-bad {
+    border: 2px double CanvasText;
+  }
+  .sc-workarea .sw-main > .scroll {
+    mask-image: none;
+  }
+}
+
+/* Group related controls so the list, selection and review remain in view. */
+.wa-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.sc-workarea #buildScope:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 9px 12px; }
+#scopeSummary { flex: 1 1 15rem; }
+#buildScope .actions { margin: 0; }
+#fields .scope-count { display: block; margin: 2px 0 0; }
+.sc-ports .sc-bulk-pairs { display: grid; grid-template-columns: minmax(95px, 1fr) minmax(min-content, 1fr); gap: 8px; }
+.sc-ports .sc-bulk-pairs > :is(input, button, select) { width: 100%; min-width: 0; }
+.sc-ports .sc-bulk-pairs button { height: auto; min-height: var(--control-h); white-space: normal; line-height: 1.25; }
+#swFleetToolbar { margin: 0; gap: 8px; }
+#swFleetToolbar .fleet-recipe { flex: 1 1 13rem; min-width: 0; margin: 0; }
+#swFleetToolbar .tool-group { margin: 0; border: 0; padding: 0; gap: 6px; }
+#swFleetToolbar .sw-add { width: auto; }
+#swOptions::after { content: " ▸"; color: var(--accent-text); }
+#swOptions[aria-expanded="true"]::after { content: " ▾"; }
+#swOptions[aria-expanded="true"] { background: var(--accent-glow); border-color: var(--accent-text); }
+#swTransferPanel .sc-csv-template { flex-wrap: wrap; gap: 6px; }
+#swTransferPanel select { flex: 1 1 165px; width: auto; min-width: 0; }
+.sc-workarea #switches :is(.sw-toolbar,.sc-csv-template) :is(button, select) { font-size: 14px; padding-inline: 10px; }
+.sc-workarea #swFleetTools :is(button,select) { padding-inline: 10px; }
+#swFleetTools .fleet-controls { gap: 6px; }
+#swFleetTools .fleet-actions { gap: 6px; }
+#swFleetTools #swRemoveAll { margin-inline-start: 6px; }
+#swMatchCount:empty, #buildEvidence:empty { display: none; }
+#swNotes { overflow-wrap: anywhere; }
+#swNotes:not([hidden]) { margin-top: 8px; padding: 8px 12px; }
+#swMatchCount { margin-block: 7px 0; }
+#switches .fleet-desk, #cards .card { padding: 14px 16px; }
+#cards .card-desk > .field { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+#cards .card-desk > .field > label { margin: 0; white-space: nowrap; }
+#cards .card-desk > .field > select { min-width: 0; flex: 1; }
+#cards .verify-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 22px; }
+#cards .verify-heading > h2 { margin: 0; }
+#cards .verify-heading details { flex: 1 1 160px; }
+#cards .verify-heading summary { font-size: .88rem; }
+#cards .verify-tools { margin-block: 7px; }
+#cards .verify-panel { padding-block: 10px; }
+#cards #fieldRecord { margin-top: 7px; padding-top: 7px; }
+#cards .cd-toolbar button { flex: 1 1 auto; }
+#cards .card-plan { padding-top: 7px; margin-top: 8px; }
+#cards .cd-filters { margin-block: 7px; }
+#cards .cd-summary { margin: 0; }
+#cards .cd-toolbar { margin-top: 8px; gap: 8px; }
+#cards .gate { margin-block: 8px; }
+@media (max-width: 1220px) {
+  #swFleetToolbar .fleet-recipe { flex-basis: 54%; }
+  #swFleetToolbar .sc-csv-tools { flex: 1 1 auto; }
+  #swFleetToolbar .sc-csv-tools > button { flex-grow: 1; }
+  #swTransferPanel .sc-csv-template { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); }
+  #swTransferPanel .sc-csv-template select { grid-column: span 2; width: 100%; }
+  #swTransferPanel button { white-space: normal; height: auto; min-height: var(--control-h); line-height: 1.2; }
+}
+@media (max-width: 720px) {
+  #switches .fleet-desk, #cards .card { padding: 12px; }
+  #swFleetToolbar .fleet-recipe { flex-basis: 100%; }
+  .sc-workarea #switches #swFleetToolbar .sw-add { width: auto; flex: 1 1 175px; grid-template-columns: 54px minmax(0, 1fr); }
+  .sc-workarea #swFleetToolbar .sc-csv-tools { display: grid; grid-template-columns: repeat(3,minmax(0, 1fr)); order: 3; flex-basis: 100%; }
+  .sc-workarea #switches #swFleetToolbar :is(button,select) { padding-inline: 6px; font-size: .84rem; white-space: normal; line-height: 1.15; min-height: 40px; height: auto; }
+  #swFleetToolbar #swCount { max-width: 100%; padding-inline: 5px; }
+  #swFleetToolbar #swOptions { flex: 1 1 108px; }
+  #swFleetToolbar #swCsvUndo { grid-column: span 3; }
+  #swTransferPanel .sc-csv-template { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #swFleetTools .fleet-controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .75fr) auto; }
+  #swFleetTools .fleet-controls #swSearch { grid-column: span 2; }
+  #swFleetTools #swFilter { width: 100%; grid-column: 1 / 3; grid-row: 2; }
+  #swFleetTools #swClearFilters { grid-column: 3; grid-row: 1; }
+  #swFleetTools .fleet-actions { grid-column: 1/-1; display: grid; grid-template-columns: 1fr 1fr 1fr; margin: 0; }
+  .sc-workarea #swFleetTools button { padding-inline: 4px; white-space: normal; line-height: 1.15; min-height: 40px; height: auto; font-size: .83rem; }
+  #swFleetTools #swRemoveAll { margin: 0; }
+  #cards .card-desk > .field { display: block; }
+  #cards .card-desk > .field > label { display: block; margin-bottom: 4px; }
+  #cards .cd-toolbar { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #cards .cd-toolbar button { white-space: normal; height: auto; min-height: 42px; font-size: .88rem; line-height: 1.2; padding: 6px; }
+  #cards .card-plan { gap: 6px; }
+  #cards .batch-plan { flex: 1 1 100%; }
+  #cards #cdEstimate { font-size: .85rem; }
+  #cards .batch-plan button { flex: 1; }
+  #cards .cd-filters > label { width: 40px; }
+  #cards .cd-filters :is(select,input) { min-width: 0; flex: 1 1 70%; }
+}
+@media(max-width: 430px) {
+  .sc-ports .sc-bulk-pairs { grid-template-columns: minmax(85px,.8fr) minmax(0,1fr); }
+  .sc-ports .sc-bulk-pairs :is(input,button,select) { padding-inline: 5px; }
+}
+
+
+/* Membership is a separate choice from creating VLANs in the per-switch table. */
+.sw-ports-table .sc-trunk-editor { margin-top: .5rem; min-width: 9rem; }
+.sw-ports-table .sc-trunk-editor summary { cursor: pointer; font-size: .8rem; font-weight: 600; }
+.sw-ports-table .sc-trunk-editor[open] { max-width: 13rem; }
+.sc-port-error {
+  display: block;
+  max-inline-size: 23ch;
+  font-size: .8125rem;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  margin-top: .25rem;
+  color: var(--err);
+}
+.sw-ports-table [aria-invalid="true"] { border-color: var(--err); }
+.sc-trunk-value { display: flex; gap: .25rem; align-items: end; margin: .5rem 0; }
+.sc-trunk-value label { font-size: .75rem; margin: 0; }
+.sw-ports-table .sc-trunk-value input { min-width: 6rem; width: 100%; }
+.sc-trunk-value button { padding: .375rem; font-size: .75rem; }
+#waJumpRows { flex: none; font-size: .83rem; }
+@media (min-width: 981px) { #waJumpRows { display: none; } }
+@media (max-width: 980px) {
+  .sc-workarea .top:has(#waJumpRows:not([hidden])) { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: .5rem; align-items: start; }
+}
+.verify-tools .filebutton:has(input:disabled) { border-style: dashed; background: transparent; color: var(--muted); cursor: not-allowed; }
+#verificationWhy { margin: .5rem 0 0; font-size: .85rem; }
+#cdTable td:last-child .cd-gate { margin: 0 0 3px; }
+
+/* A single scrolling body keeps the commit and cancel controls on screen. */
+dialog.dlg.dlg-ports[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: calc(100dvh - 1.5rem);
+}
+dialog.dlg-ports .dialog-body { min-height: 0; max-height: none; overflow: auto; }
+dialog.dlg-ports .dialog-actions, dialog.dlg-ports h2 { flex-shrink: 0; }
+dialog.dlg-ports .dialog-body .scroll { max-height: none; scroll-padding-inline: 6px; }
+.sw-ports-table input:is([data-attr="ip"],[data-attr="mask"]) { min-width: calc(16ch + 26px); font-variant-numeric: tabular-nums; }
+.sw-ports-table button.use-table { min-width: 5.5rem; white-space: nowrap; }
+#cdTable button.cd-status { white-space: normal; overflow-wrap: anywhere; max-width: 100%; text-align: left; }
+@media (max-height: 690px), (max-width: 480px) {
+  dialog.dlg-ports { padding: 12px; }
+  dialog.dlg-ports .dialog-actions { margin-top: 8px; gap: 6px; }
+  dialog.dlg-ports .dialog-actions .dialog-note { font-size: 12px; line-height: 1.25; }
 }

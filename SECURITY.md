@@ -4,11 +4,9 @@
 
 SwitchCard is an **offline, local tool**: one HTML file opened in Edge or Chrome.
 
-- **No network access.** A Content Security Policy (`connect-src 'none'`, `default-src 'none'`) blocks every request from the page, and the app contains no `fetch` / XHR calls.
-- **No external code.** No libraries, CDNs or remote fonts; all CSS and JavaScript are inline.
-- **Local files only.** Exports are written where the browser saves downloads. The baseline folder you select is read, never modified.
-- **Browser autosave** stays in that browser's `localStorage` for the page's `file://` origin. It never stores firmware bytes.
-- **Clipboard copy** (when the browser allows it) stays on the machine.
+- The file embeds its own code and styles. It loads no libraries, CDNs or remote fonts. The page policy includes `connect-src 'none'` and `default-src 'none'`. The app makes no API calls to switches or hosted services.
+- The browser chooses where downloads go. SwitchCard reads user-selected files and does not modify an input folder. A browser profile, operating system or organization can sync downloads, clipboard data or browser state outside this app.
+- Browser recovery uses local storage when available. Firmware bytes are excluded from recovery. Storage behavior for `file://` varies by browser, path and profile.
 
 ## What it does not protect
 
@@ -18,24 +16,24 @@ Offline packaging does not make the **content** safe to share. Configurations ca
 - Follow your organization's policies for HTML files, removable media and SD cards.
 - SwitchCard is **not** a Cisco configuration validator. It checks basic fields (IPv4 shape, VLAN ranges, address collisions); it does not prove command syntax, topology, licensing or EEM behavior. Test every recipe on a spare switch first ([docs/EEM-CONTRACT.md](docs/EEM-CONTRACT.md)).
 
-## What the v0.7.0 features store
+## Data to treat as private
 
-- **Export history** keeps the last generated `editcontent.txt` per hostname inside each recipe (project file, team package, browser autosave). It has the same sensitivity as the template it came from, so the same storage rules apply.
-- **Baseline fingerprints** store file paths, sizes and SHA-256 hashes, never file contents.
-- **Team policy rules** are regular expressions evaluated locally; a pathological pattern can only slow down your own browser.
-- **Switch lists** (v0.8.0) are stored inside each recipe: per-switch values and port settings go into the project file, the team package and the browser autosave, with the same sensitivity as the Device details they extend. CSV text pasted into Import CSV is not kept. The manifest downloads list hostnames, addresses and hashes.
-- The **theme** choice is one browser-local key (`switchcard-theme`); Clear browser autosave removes it.
-- The **GitHub Pages demo** serves the same file from GitHub's servers. Once loaded the page still makes no requests, but for real work download `SwitchCard.html` from a release, check its SHA-256 and open it locally.
+- **Projects and browser recovery** can contain complete configurations, custom fields, port overrides, draft policies, previous exports, operator notes, addresses and hostnames. A masked input only hides characters on screen. Clearing a row may leave data in older history, backups or downloads. Browser recovery and separate workspace copies can include unapplied recipe edits. None of these files are encrypted by SwitchCard.
+- **Team packages** also include baseline files. Device-test records are omitted unless explicitly included in the next package. Review the entire package, including drafts and retained configuration history, before privately sharing. Use only software you have rights to share.
+- **Fingerprints and records** can contain paths, file sizes, hashes, labels, dates, models and switch identities. A matching hash is evidence of a match to your reference. It cannot establish the source's authenticity or prove deployment.
+- **CSV and clipboard** exports can contain site data or values a spreadsheet treats as formulas. Use headers only for a blank template. Review even the column names before sharing, and import untrusted cells as text. A spreadsheet-protected export can differ from the original values.
+- **Team policy rules** run locally. Complex regular expressions can stall the tab. Only load trusted projects and packages. Hints and policy checks do not validate device commands.
+- The public demo loads the app from GitHub Pages. Use fictional data there. Keep operational data on an approved offline machine.
 
 ## Recommended practice
 
 1. **Save project** (and team packages when needed) to approved private storage.
 2. Share team packages only privately, next to `SwitchCard.html`.
-3. Use a **wiped or fresh** SD card and extract the ZIP **contents** to the card root.
-4. Test on a spare switch before production use.
-5. On a shared PC, use **Clear browser autosave** when finished (Save project first if the work is needed). Clear removes every SwitchCard item from this browser storage area (current and older autosaves, backups and recovery journals, custom SKU presets, tip/pin settings) and writes only the non-configuration marker `switchcard-autosave-v20-read=1`, which prevents a later legacy import. In-memory work remains until reload; a later edit or another open tab can save again.
+3. Use a fresh, compatible SD card and a blank or reset-to-default spare with a console attached. Preserve the master baseline.
+4. Check the extracted card contents against the intended device and test independently before production use.
+5. On a shared machine, consider **Session only** before working. It pauses workspace autosaving in that tab. It does not remove existing copies. Save needed data privately before **Clear browser autosave**. That command can also remove recovery data from older versions sharing this storage area. Close the page and handle clipboard contents, downloaded files and other profiles separately.
 
-Autosave backups use one atomic list with up to three entries. Restore backs up the current workspace and any unapplied draft before replacing it; if that backup cannot be written, nothing changes. Browser storage is a convenience: keep durable files on approved storage and use a single tab during recovery.
+SwitchCard v0.9 uses separate autosave and backup keys. It keeps up to three ordinary recovery entries plus any accessible legacy backups. Browser storage is limited. If another tab changes the stored workspace or saving fails, keep this tab open and save a separate project before reloading. Check the download on disk. Avoid editing the same workspace in multiple tabs.
 
 ## Reporting a problem
 

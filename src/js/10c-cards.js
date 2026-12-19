@@ -67,7 +67,7 @@ function badRowsFixHint(xs) {
 function cardRows(r) {
   const rows = r.switches || [];
   const res = rows.length ? checkSwitchRows(r, rows) : { rows: [] };
-  return res.rows.map((x) => ({ x, st: exportState(r, x.host, x.sha256) }));
+  return listCardJobs(r, res.rows);
 }
 // The row button that last had focus ({ row, kind }), so a rebuild can put focus back. Kept while
 // focus sits on <body> (a closed dialog, or a button run() disabled), cleared when focus moves
@@ -94,35 +94,35 @@ function patchRows(box, rows) {
     if (box.children[i] !== node) box.insertBefore(node, box.children[i] || null);
   });
 }
-function renderCards() {
+function renderCards(checked) {
   let r;
   try {
     r = current();
   } catch (e) {
     return;
   }
-  const items = cardRows(r);
+  const results = checked && Array.isArray(checked.rows) ? checked : checkSwitchRows(r, r.switches || []);
+  const items = listCardJobs(r, results.rows);
   const gates = blockers(r);
   const blocked = gates.length > 0 || busy;
-  const body = items.map(({ x, st }) => {
+  const body = items.map(({ x, history: st, st: media }) => {
     const status = switchStatus(x);
     // While a gate blocks, a clean row's result is its checks, not an export verdict: "checks OK
     // · 1 note" in grey beside the muted "blocked" (round 12: green OK beside red blocked read as
     // two opposite answers; the gate line names the cause once).
     if (gates.length && !status.bad) status.text = "checks " + status.text;
     let last;
-    // One pill grammar for the export state: green up to date, amber changed (opens the diff),
-    // blue not exported, grey not tracked.
+    // This comparison says nothing about a ZIP download or a physical card.
     if (st.state === "current")
       last = el("td", { className: "cd-last cd-current" },
-        el("span", { className: "pill pill-ok" }, "up to date"), el("span", { className: "cd-when" }, " · " + formatExportAt(st.at)));
+        el("span", { className: "pill pill-ok" }, "Text matches"), el("span", { className: "cd-when" }, " · " + formatExportAt(st.at)));
     // "changed" is the pill (it opens the diff); the date sits beside it in the same muted text
     // as an up-to-date row's.
     else if (st.state === "changed")
       last = el("td", { className: "cd-last" },
-        el("button", { type: "button", className: "cd-diff", title: "Show the changes since the last export on " + formatExportAt(st.at) }, "changed"),
+        el("button", { type: "button", className: "cd-diff", disabled: busy, title: "Show the changes since the last export on " + formatExportAt(st.at) }, "changed"),
         el("span", { className: "cd-when" }, " since " + formatExportAt(st.at)));
-    else if (st.state === "new") last = el("td", { className: "cd-last" }, el("span", { className: "pill pill-new" }, "not exported"));
+    else if (st.state === "new") last = el("td", { className: "cd-last" }, el("span", { className: "pill pill-new" }, "No text history"));
     else
       last = el("td", { className: "cd-last", title: "The recipe does not use HOSTNAME, so exports are not remembered." },
         el("span", { className: "pill pill-muted" }, "not tracked"));
@@ -131,9 +131,10 @@ function renderCards() {
       el("td", {}, x.host || "(no hostname)"),
       el("td", {}, x.ip),
       el("td", {},
-        el("button", { type: "button", className: "cd-status " + (status.bad ? "cd-bad" : "cd-ok"),
+        el("button", { type: "button", className: "cd-status " + (status.bad ? "cd-bad" : "cd-ok"), disabled: busy,
           title: (status.title ? status.title + "\n" : "") + "Open this switch in Switches" }, status.text)),
       last,
+      cardJobCell(media),
       // While a gate blocks, every row's button is off: the word beside it and its title say why
       // (round 11), so twelve disabled buttons never sit there without a reason.
       el("td", { className: "cd-action" },
@@ -160,8 +161,10 @@ function renderCards() {
   const reasons = [...gates];
   if (badRows.length)
     reasons.push("Rows with errors: " + badRowsSummary(items.filter(({ x }) => cardRowBad(x)).map(({ x }) => x)) + ".");
+  const repeated = new Set((results.collisions || []).filter((group) =>
+    group.uses.every((use) => use.recipeId === r.id && use.kind === "management")).map((group) => group.text));
   renderGate($("cdGates"), reasons, items.length ? "Ready to export " + items.length + " card" + (items.length === 1 ? "" : "s") + "." : "", "cdFixGate",
-    null, items.length ? [baselineDiffersWarning()].filter(Boolean) : []);
+    null, items.length ? reviewWarnings((results.warnings || []).filter((note) => !repeated.has(note))) : []);
   // The text-only ZIP writes no baseline files, so the baseline gates do not hold it (operator
   // round 7, as Save text only on Build): when they are all that blocks, the gate says so.
   const textGates = blockers(r, null, { textOnly: true });
@@ -169,28 +172,10 @@ function renderCards() {
   if (gates.length && textOpen)
     $("cdGates").append(el("p", { className: "gate-sub" },
       "Text-only ZIP is still available: it writes editcontent.txt per switch and no baseline files."));
-  const changed = items.filter(({ st }) => st.state === "new" || st.state === "changed").length;
-  // Counts at a glance: "12 switches · 6 up to date · 3 changed · 3 not exported · 1 with errors".
-  const count = (state) => items.filter(({ st }) => st.state === state).length;
-  const sum = [["sum-total", items.length + (items.length === 1 ? " switch" : " switches")]];
-  if (count("current")) sum.push(["sum-ok", count("current") + " up to date"]);
-  if (count("changed")) sum.push(["sum-warn", count("changed") + " changed"]);
-  if (count("new")) sum.push(["sum-new", count("new") + " not exported"]);
-  if (count("nohost")) sum.push(["sum-muted", count("nohost") + " not tracked"]);
-  if (badRows.length) sum.push(["sum-bad", badRows.length + " with errors"]);
-  $("cdSummary").replaceChildren(...(items.length ? sum.map(([c, t]) =>
-    el("span", { className: c }, t)) : []));
-  $("cdChanged").textContent = "Changed and not exported (" + changed + ")";
-  $("cdAll").disabled = blocked || !items.length;
-  $("cdText").disabled = busy || textGates.length > 0 || !items.length;
-  $("cdChanged").disabled = blocked || changed === 0;
-  // While a gate blocks, the title of each disabled button names the gate (the text-only button
-  // names only the gates that hold it); otherwise each title says what it exports.
-  const why = gates.length ? "Export blocked: " + gates.map(gateLabel).join(" · ") : busy ? "An export is running." : "";
-  const whyText = textGates.length ? "Export blocked: " + textGates.map(gateLabel).join(" · ") : busy ? "An export is running." : "";
-  $("cdAll").title = why || (items.length ? "One SD-card ZIP per switch, plus a manifest" : "No switches to export yet");
-  $("cdText").title = whyText || (items.length ? "One ZIP holding every editcontent.txt (no baseline files, so no baseline is needed)" : "No switches to export yet");
-  $("cdChanged").title = why || (changed ? "Only the switches never exported or changed since their last export" : "Nothing is changed or unexported since the last export");
+  if (!gates.length && badRows.length && badRows.length < items.length)
+    $("cdGates").append(el("p", { className: "gate-sub" },
+      "Export all requires every row to pass. Individual ready rows and groups without errors remain available."));
+  renderCardPlan(r, items, gates, textGates);
 }
 // One switch's SD-card ZIP, with the same write dialog as Build's Export SD-card ZIP. Runs inside run().
 async function exportOneCard(r, result) {
@@ -198,18 +183,20 @@ async function exportOneCard(r, result) {
   const gates = blockers(r);
   if (gates.length) throw Error(gates[0]);
   if (cardRowBad(result)) throw Error("Switch " + result.n + " has errors; nothing was exported.");
+  await ensureCardFingerprint();
   const g = { text: result.text };
   if (!(await writeDialog({ title: "Export SD-card ZIP?", summary: exportConfirmSummary(result.recipe, g), primary: "Download ZIP",
-    warning: baselineDiffersWarning() }))) {
+    warning: cardSummaryWarning(r) }))) {
     message("SD-card ZIP export cancelled.");
     return false;
   }
-  const name = (deviceKeys(r).includes("HOSTNAME") ? exportHostnameForFile(result.recipe) : "switch-" + result.n) +
+  const name = (result.host ? exportHostnameForFile(result.recipe) : "switch-" + result.n) +
     "-switchcard-" + RELEASE + "-sdcard.zip";
   download(await zip(buildCardFiles(g), new Date()), name);
   recordExport(r, result.host, result.text);
-  touch();
-  message("SD-card ZIP exported for switch " + result.n + " (" + previewSizeLabel(result.text) + ", editcontent.txt SHA-256 " +
+  rememberCard(r, result, crypto.randomUUID());
+  touchAndAutosaveNow();
+  message("SD-card ZIP requested for switch " + result.n + " (" + previewSizeLabel(result.text) + ", editcontent.txt SHA-256 " +
     result.sha256.slice(0, 16) + "…). Extract ZIP contents to the card ROOT.");
   return true;
 }
@@ -218,9 +205,9 @@ async function exportOneCard(r, result) {
 function exportCardsBulk(which) {
   return run(async () => {
     const r = current();
-    const items = cardRows(r).filter(({ st }) => which !== "changed" || st.state === "new" || st.state === "changed");
+    const items = cardScope(cardRows(r), which);
     if (!items.length) {
-      message(which === "changed" ? "Every card is up to date." : "No switches to export yet.");
+      message("No switches match this action.");
       return;
     }
     const bad = items.filter(({ x }) => cardRowBad(x)).map(({ x }) => x);
@@ -233,7 +220,7 @@ function exportCardsBulk(which) {
 }
 // "Changed since" dialog: the diff of the remembered text against the current one.
 function showCardDiff(r, x) {
-  const st = exportState(r, x.host, x.sha256);
+  const st = exportState(r, x.host, x.sha256, x.bound);
   if (!st.entry) return;
   const summary = el("p", {});
   const out = el("pre", { className: "diff" });
@@ -243,6 +230,7 @@ function showCardDiff(r, x) {
 
 // --- Cards view wiring ---
 $("cdRows").addEventListener("click", (e) => {
+  if (busy) return;
   const tr = e.target.closest("tr[data-row]");
   if (!tr) return;
   const r = current();
@@ -263,6 +251,8 @@ document.addEventListener("focusin", (e) => {
 $("cdAll").onclick = () => exportCardsBulk("all");
 $("cdChanged").onclick = () => exportCardsBulk("changed");
 $("cdText").onclick = () => exportCardsBulk("text");
+$("cdRetry").onclick = () => exportCardsBulk("retry");
+$("cdBatch").onclick = () => exportCardsBulk("batch");
 // The shared recipe picker re-renders the list (its onchange, set earlier, switches the recipe).
 $("cdRecipe").addEventListener("change", () => {
   if (currentView === "cards") renderCards();

@@ -29,7 +29,7 @@ function transliterateAscii(s) {
 function parsePolicyLine(line) {
   const raw = String(line || "").trim();
   if (!raw || raw.startsWith("#")) return null;
-  const m = /^(require|forbid)\s+(.+?)\s*$/i.exec(raw);
+  const m = /^(require|forbid|require-each|forbid-each)\s+(.+?)\s*$/i.exec(raw);
   if (!m) return { error: 'Rule must start with "require" or "forbid": ' + raw };
   let pattern = m[2],
     note = "";
@@ -47,12 +47,19 @@ function parsePolicyLine(line) {
 }
 function policyViolations(text, rules) {
   const out = [];
+  if (!(rules || []).length) return out;
   const body = positiveConfigText(text);
+  let sections;
   for (const line of rules || []) {
     const p = parsePolicyLine(line);
     if (!p) continue;
     if (p.error) {
       out.push(p.error + " (fix or remove the rule)");
+      continue;
+    }
+    if (p.mode.endsWith("-each")) {
+      if (!sections) sections = interfacePolicySections(text);
+      out.push(...perInterfaceViolations(p, sections));
       continue;
     }
     const hit = p.re.test(body);
@@ -61,14 +68,6 @@ function policyViolations(text, rules) {
     if (p.mode === "forbid" && hit) out.push("forbidden pattern present: " + p.pattern + why);
   }
   return out;
-}
-function boundedPolicies(text) {
-  const all = lines(text).filter((h) => !singleLineBad(h));
-  const out = all.slice(0, CONFIG.MAX_TEAM_POLICIES).map((h) => h.slice(0, CONFIG.MAX_TEAM_POLICY_CHARS));
-  return {
-    rules: out,
-    trimmed: out.length !== lines(text).length || all.some((h) => h.length > CONFIG.MAX_TEAM_POLICY_CHARS),
-  };
 }
 
 // --- Export history per recipe and hostname: the last exported text, for "changes since" ---
@@ -266,11 +265,17 @@ async function fingerprintFiles(files, label) {
       await new Promise((r) => setTimeout(r, 0));
     }
   }
-  list.sort((a, b) => a.path.toLowerCase().localeCompare(b.path.toLowerCase()));
-  return { fileCount: list.length, totalBytes: total, digest: fingerprintDigest(list), files: list };
+  return { fileCount: list.length, totalBytes: total, ...orderedInventory(list) };
+}
+// Use the SD receipt's existing serialization. Preserve case and Unicode spelling.
+// Sorting a copy also leaves a legacy record in its original writer's order.
+function orderedInventory(list) {
+  const files = list.slice().sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  const digest = sha256Hex(JSON.stringify(files.map((f) => [f.path, f.size, f.sha256])));
+  return { files, digest };
 }
 function fingerprintDigest(list) {
-  return sha256Hex(list.map((f) => f.path.toLowerCase() + "\n" + f.size + "\n" + f.sha256).join("\n"));
+  return orderedInventory(list).digest;
 }
 // What Save project / team package record for a loaded baseline: metadata and hashes, never bytes.
 function baselineRecord(b) {
@@ -282,86 +287,72 @@ function baselineRecord(b) {
   }
   return rec;
 }
+function validInventorySummary(fp) {
+  return !!fp && typeof fp.digest === "string" && /^[0-9a-f]{64}$/.test(fp.digest) &&
+    Number.isSafeInteger(fp.fileCount) && fp.fileCount > 0 && fp.fileCount <= CONFIG.MAX_BASELINE_FILES &&
+    Number.isSafeInteger(fp.totalBytes) && fp.totalBytes >= 0 && fp.totalBytes <= MAX &&
+    (fp.files === undefined || (Array.isArray(fp.files) && fp.files.length === fp.fileCount));
+}
+function consistentInventory(fp, projectVersion, notes) {
+  if (!validInventorySummary(fp)) return false;
+  if (fp.files === undefined) return true; // large inventories have only a digest to compare
+  if (fp.files.some((f) => !f || !Number.isSafeInteger(f.size) || f.size < 0 ||
+      typeof f.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(f.sha256)) ||
+      fp.files.reduce((n, f) => n + f.size, 0) !== fp.totalBytes) return false;
+  try { checkFilePaths(fp.files); } catch { return false; }
+  const exact = fingerprintDigest(fp.files);
+  if (fp.digest === exact) return true;
+  // v5 hashed lower-case paths in the saving browser's locale order. Check the
+  // stored sequence, then upgrade only with an explicit schema and the full list.
+  // Without a schema retain that old digest for manual review. It cannot match
+  // an exact inventory, even if every filename happens to be lower-case.
+  if (projectVersion !== undefined && projectVersion !== 5) return false;
+  const legacy = sha256Hex(fp.files.map((f) => f.path.toLowerCase() + "\n" + f.size + "\n" + f.sha256).join("\n"));
+  if (fp.digest !== legacy) return false;
+  if (projectVersion === 5) {
+    fp.digest = exact;
+    if (notes) notes.push("Updated the v5 baseline fingerprint using the exact filenames in its saved inventory.");
+  }
+  return true;
+}
 function compareFingerprints(expected, actual) {
   if (!expected || !actual) return null;
-  if (expected.digest === actual.digest) return { same: true, summary: "matches the project's recorded baseline", added: [], removed: [], changed: [] };
   const res = { same: false, added: [], removed: [], changed: [] };
+  if (!validInventorySummary(expected) || !validInventorySummary(actual)) {
+    res.summary = "DIFFERS from the project's recorded baseline (incomplete fingerprint, manual review required)";
+    return res;
+  }
+  const sameRecord = expected.digest === actual.digest && expected.fileCount === actual.fileCount &&
+    expected.totalBytes === actual.totalBytes;
   if (Array.isArray(expected.files) && Array.isArray(actual.files)) {
-    const em = new Map(expected.files.map((f) => [f.path.toLowerCase(), f]));
-    const am = new Map(actual.files.map((f) => [f.path.toLowerCase(), f]));
+    const em = new Map(expected.files.map((f) => [f.path, f]));
+    const am = new Map(actual.files.map((f) => [f.path, f]));
     for (const [k, f] of am) {
       if (!em.has(k)) res.added.push(f.path);
       else if (em.get(k).sha256 !== f.sha256 || em.get(k).size !== f.size) res.changed.push(f.path);
     }
     for (const [k, f] of em) if (!am.has(k)) res.removed.push(f.path);
-    res.summary =
-      "DIFFERS from the project's recorded baseline (" + res.changed.length + " changed, " + res.added.length + " added, " + res.removed.length + " missing)";
-  } else {
-    res.summary = "DIFFERS from the project's recorded baseline (" + expected.fileCount + " files recorded, " + actual.fileCount + " loaded)";
+    if (res.changed.length || res.added.length || res.removed.length) {
+      res.summary = "DIFFERS from the project's recorded baseline (" + res.changed.length + " changed, " +
+        res.added.length + " added, " + res.removed.length + " missing)";
+      return res;
+    }
+    if (!sameRecord || em.size !== expected.fileCount || am.size !== actual.fileCount) {
+      res.summary = "DIFFERS from the project's recorded baseline (the stored fingerprint needs manual review before adoption)";
+      return res;
+    }
+  } else if (!sameRecord) {
+    res.summary = "DIFFERS from the project's recorded baseline (" + expected.fileCount + " files recorded, " +
+      actual.fileCount + " loaded, no full inventory to compare). Review the original folder manually before adoption";
+    return res;
   }
+  res.same = true;
+  res.summary = "matches the project's recorded baseline";
   return res;
 }
 
 // --- Fleet: one recipe, many switches. Values per switch come from a CSV; everything else
 //     (template, ports, checks, gates) is exactly the single-card path. ---
-function parseCsv(text) {
-  const s = String(text || "").replace(/^﻿/, "");
-  const first = s.split(/\r?\n/)[0] || "";
-  const counts = [",", ";", "\t"].map((d) => [d, (first.split(d).length - 1)]);
-  counts.sort((a, b) => b[1] - a[1]);
-  const delim = counts[0][1] > 0 ? counts[0][0] : ",";
-  const rows = [];
-  let row = [],
-    cell = "",
-    q = false;
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    if (q) {
-      if (c === '"') {
-        if (s[i + 1] === '"') {
-          cell += '"';
-          i++;
-        } else q = false;
-      } else cell += c;
-      continue;
-    }
-    if (c === '"') {
-      q = true;
-      continue;
-    }
-    if (c === delim) {
-      row.push(cell);
-      cell = "";
-      continue;
-    }
-    if (c === "\n" || c === "\r") {
-      if (c === "\r" && s[i + 1] === "\n") i++;
-      row.push(cell);
-      rows.push(row);
-      row = [];
-      cell = "";
-      continue;
-    }
-    cell += c;
-  }
-  if (cell !== "" || row.length) {
-    row.push(cell);
-    rows.push(row);
-  }
-  // A line of only separators and spaces (",,", or ";;" in a comma file) is an empty row.
-  const nonEmpty = rows.filter((r) => r.some((c) => c.replace(/[\s,;]+/g, "") !== ""));
-  if (!nonEmpty.length) return { header: [], rows: [], delimiter: delim };
-  const rawHeader = nonEmpty[0].map((h) => sanitizeSingleLine(h).text.trim());
-  const header = rawHeader.map((h) => h.toUpperCase().replace(/[\s-]+/g, "_"));
-  return {
-    header,
-    rawHeader,
-    rows: nonEmpty.slice(1).map((r) => r.map((c) => sanitizeSingleLine(c).text.trim())),
-    delimiter: delim,
-    // Quoted data cells that held line breaks (joined into one line by sanitizeSingleLine).
-    multiline: nonEmpty.slice(1).reduce((n, r) => n + r.filter((c) => /[\r\n]/.test(c)).length, 0),
-  };
-}
 // --- Fleet CSV helpers (v0.7.1): column order, CSV text, "Duplicate switch" rows ---
 // Per-switch values first (HOSTNAME, MGMT_IP), then the usual management fields, then any other
 // field the recipe binds, in template order.
@@ -376,7 +367,13 @@ function csvCell(v) {
   return /[",;\t\r\n]|^\s|\s$/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 function toCsv(columns, rows) {
-  return [columns.join(","), ...rows.map((row) => columns.map((c) => csvCell(row[c])).join(","))].join("\n") + "\n";
+  const lines = rows.map((row) => {
+    const cells = columns.map((c) => csvCell(row[c]));
+    // An all-inherited switch is still a row, distinct from an empty spreadsheet line.
+    if (cells.length && cells.every((v) => v === "")) cells[0] = '""';
+    return cells.join(",");
+  });
+  return [columns.map(csvCell).join(","), ...lines].join("\n") + "\n";
 }
 // "SW-01" + 1 -> "SW-02", "SW-09" + 1 -> "SW-10", "SW-99" + 1 -> "SW-100": leading zeros keep their
 // width. null when the text does not end in a digit.
@@ -449,7 +446,7 @@ function fleetCopyRows(r, count) {
 // Grey example for the empty Import CSV box: the recipe's own columns, row 1 with the values on the
 // page, row 2 counted up with the other cells left empty (empty = same as Device details).
 function fleetCsvExample(r) {
-  const columns = fleetColumns(r);
+  const columns = csvFleetColumns(r);
   if (!columns.length) return { columns, text: "" };
   const values = r.values || {};
   const row1 = {},
@@ -492,15 +489,18 @@ function fillFleetColumnsLine(line, r) {
   return ex;
 }
 // --- Port values from CSV (v0.7.2): shared by the fleet CSV and the port CSV on the page ---
-const PORT_ATTRS = Object.freeze(["role", "vlan", "description", "ip", "mask"]);
+const TRUNK_ATTRS = Object.freeze(["nativeVlan", "allowedVlans"]);
+const PORT_ATTRS = Object.freeze(["role", "vlan", "description", "ip", "mask", ...TRUNK_ATTRS]);
+const portCsvKey = (attr) => ({ nativeVlan: "native_vlan", allowedVlans: "allowed_vlans" })[attr] || attr;
+const portScheduleKey = (attr) => portCsvKey(attr).toUpperCase();
 // "Gi1/3", "gi1/3" or "GigabitEthernet1/3" -> the recipe's own interface name; null when unknown
 // or ambiguous. A short family name must be the start of exactly one matching interface.
 function resolvePortName(token, interfaces) {
   const t = String(token == null ? "" : token).trim();
   if (!t) return null;
   const list = interfaces || [];
-  const exact = list.find((n) => String(n).toLowerCase() === t.toLowerCase());
-  if (exact) return exact;
+  const exact = list.filter((n) => String(n).toLowerCase() === t.toLowerCase());
+  if (exact.length) return exact.length === 1 ? exact[0] : null;
   const m = /^([A-Za-z-]+?)(\d+(?:\/\d+)*)$/.exec(t);
   if (!m) return null;
   const fam = m[1].toLowerCase();
@@ -511,16 +511,24 @@ function resolvePortName(token, interfaces) {
   return hits.length === 1 ? hits[0] : null;
 }
 // A fleet CSV header such as "Gi1/3 description" -> { iface, attr }; null for ordinary columns.
-function portColumnOf(raw) {
-  const m = /^([A-Za-z][A-Za-z-]*\d+(?:\/\d+)*)\s+(role|vlan|description|ip|mask)$/i.exec(String(raw || "").trim());
-  return m ? { iface: m[1], attr: m[2].toLowerCase() } : null;
+function portColumnOf(raw, interfaces = []) {
+  const m = /^([A-Za-z][A-Za-z0-9/.:_-]*)\s+(role|vlan|description|ip|mask|native_?vlan|allowed_?vlans|omitDescription|omitVlan|omitNativeVlan|omitAllowedVlans)$/i.exec(String(raw || "").trim());
+  if (!m || (!/\d/.test(m[1]) && !resolvePortName(m[1], interfaces))) return null;
+  const attr = m[2].toLowerCase().replace(/_/g, "");
+  return { iface: m[1], attr: [...CSV_OMIT_ATTRS, ...TRUNK_ATTRS].find((k) => k.toLowerCase() === attr) || attr };
 }
-// Applies [{ name, attr, value }] to a port list in place; role first, so a new role's address
-// fields can follow. A role other than Routed clears IP and mask, as the port table does.
-function applyPortCells(ports, cells) {
+// Keep Build, per-switch overrides, schedules and the issue navigator in agreement.
+// A custom role can consume a field even if its stock template never uses it.
+function roleAcceptsPortValue(r, role, attr) {
+  if (attr === "vlan" && (role === "access" || role === "trunk")) return true;
+  if ((attr === "ip" || attr === "mask") && role === "routed") return true;
+  const token = { ip: "PORT_IP", mask: "PORT_MASK", vlan: "VLAN" }[attr];
+  return !token || (!!r && keys(r.template || "").includes("PORTS") && keys(r.roles?.[role] || "").includes(token));
+}
+// Role first, so a role's newly activated address fields can follow.
+function applyPortCells(ports, cells, r) {
   const errors = [];
-  const order = { role: 0, vlan: 1, description: 2, ip: 3, mask: 4 };
-  for (const c of [...cells].sort((a, b) => order[a.attr] - order[b.attr])) {
+  for (const c of [...cells].sort((a, b) => PORT_ATTRS.indexOf(a.attr) - PORT_ATTRS.indexOf(b.attr))) {
     const p = ports.find((x) => x.name === c.name);
     if (!p) {
       errors.push(c.name + ": not in the port table.");
@@ -533,11 +541,9 @@ function applyPortCells(ports, cells) {
         errors.push(c.name + ': role "' + v + '" must be one of ' + ROLE_NAMES.join(", ") + ".");
         continue;
       }
-      p.role = role;
-      if (role !== "routed") {
-        p.ip = "";
-        p.mask = "";
-      }
+      portTools.setRole(p, role, r || current());
+    } else if (TRUNK_ATTRS.includes(c.attr) && p.role !== "trunk") {
+      if (v) errors.push(c.name + ": " + portCsvKey(c.attr) + " requires the Trunk role.");
     } else p[c.attr] = v;
   }
   return errors;
@@ -546,27 +552,32 @@ function applyPortCells(ports, cells) {
 function portTableCsv(r) {
   const ifaceSet = new Set((r.interfaces || []).map((n) => String(n).toLowerCase()));
   const ports = (r.ports || []).filter((p) => ifaceSet.has(String(p.name || "").toLowerCase()));
-  const cols = ["INTERFACE", "ROLE", "VLAN", "DESCRIPTION"].concat(ports.some((p) => p.role === "routed") ? ["IP", "MASK"] : []);
-  return toCsv(cols, ports.map((p) => ({ INTERFACE: p.name, ROLE: p.role, VLAN: p.vlan || "", DESCRIPTION: p.description || "", IP: p.ip || "", MASK: p.mask || "" })));
+  const cols = ["INTERFACE", "ROLE", "VLAN", "DESCRIPTION"].concat(ports.some((p) => roleAcceptsPortValue(r, p.role, "ip") || roleAcceptsPortValue(r, p.role, "mask")) ? ["IP", "MASK"] : []);
+  if (ports.some((p) => p.nativeVlan || p.allowedVlans)) cols.push(...TRUNK_ATTRS.map(portScheduleKey));
+  return toCsv(cols, ports.map((p) => ({ INTERFACE: p.name,
+    ...Object.fromEntries(PORT_ATTRS.map((a) => [portScheduleKey(a), p[a] || ""])) })));
 }
 const PORT_CSV_COLUMNS = Object.freeze({
   INTERFACE: "name", PORT: "name", NAME: "name", ROLE: "role", VLAN: "vlan", VLANS: "vlan",
   DESCRIPTION: "description", IP: "ip", PORT_IP: "ip", MASK: "mask", PORT_MASK: "mask",
+  NATIVE_VLAN: "nativeVlan", ALLOWED_VLANS: "allowedVlans",
 });
 // Port CSV on the page: all or nothing. Returns { errors } or { errors: [], ports, changed, ... }
 // with a new port list; the caller assigns it.
 function applyPortCsv(r, text) {
-  const parsed = parseCsv(text);
+  const parsed = parseCsv(text, { maxRows: MAX_PORTS });
+  if (parsed.errors.length) return { errors: parsed.errors };
+  if (parsed.header.includes("HOSTNAME")) return { errors: ["Use Port schedule on Switches for CSVs keyed by HOSTNAME and INTERFACE."] };
   if (!parsed.header.length) return { errors: ["Paste a CSV with a header row first."] };
   const map = parsed.header.map((h) => PORT_CSV_COLUMNS[h] || null);
   const nameIdx = map.indexOf("name");
   if (nameIdx < 0) return { errors: ["The header needs an INTERFACE column."] };
   const used = map.filter(Boolean);
-  if (new Set(used).size !== used.length) return { errors: ["Each column may appear only once."] };
+  if (used.length === 1) return { errors: ["Include at least one port setting with INTERFACE."] };
+  if (new Set(used).size !== used.length || new Set(parsed.header).size !== parsed.header.length) return { errors: ["Each column may appear only once."] };
   if (!parsed.rows.length) return { errors: ["The CSV has a header but no port rows."] };
-  if (parsed.rows.length > MAX_PORTS) return { errors: ["At most " + MAX_PORTS + " port rows."] };
   const ignored = parsed.header.filter((h, i) => !map[i]);
-  const ports = (r.ports || []).map((p) => ({ ...p }));
+  const ports = csvRecipeCopy(r).ports;
   const seen = new Set(),
     cells = [],
     errors = [];
@@ -574,21 +585,28 @@ function applyPortCsv(r, text) {
     const token = row[nameIdx] === undefined ? "" : row[nameIdx];
     const name = resolvePortName(token, r.interfaces);
     if (!name) {
-      errors.push("Row " + (idx + 1) + ': no interface "' + token + '" in this recipe.');
+      errors.push("Row " + parsed.lines[idx] + ", column " + (nameIdx + 1) + ': unknown or ambiguous interface "' + token + '" in this recipe.');
       return;
     }
     if (seen.has(name)) {
-      errors.push("Row " + (idx + 1) + ": " + name + " appears twice.");
+      errors.push("Row " + parsed.lines[idx] + ", column " + (nameIdx + 1) + ": " + name + " appears twice.");
       return;
     }
     seen.add(name);
     map.forEach((a, i) => {
-      if (a && a !== "name" && row[i] !== undefined && row[i] !== "") cells.push({ name, attr: a, value: row[i] });
+      if (!a || a === "name") return;
+      const value = csvPortValue(parsed, idx, i, a, errors);
+      if (a === "role" && value && !ROLE_NAMES.includes(value.toLowerCase())) {
+        errors.push("Row " + parsed.lines[idx] + ", column " + (i + 1) + " — " + name +
+          ' role "' + value + '" must be one of ' + ROLE_NAMES.join(", ") + ".");
+        return;
+      }
+      if (value !== "") cells.push({ name, attr: a, value });
     });
   });
-  errors.push(...applyPortCells(ports, cells));
+  errors.push(...applyPortCells(ports, cells, r));
   if (errors.length) return { errors };
-  const changed = { role: 0, vlan: 0, description: 0, ip: 0, mask: 0 };
+  const changed = Object.fromEntries(PORT_ATTRS.map((k) => [k, 0]));
   let portsChanged = 0;
   ports.forEach((p, i) => {
     const o = (r.ports || [])[i] || {};
@@ -600,31 +618,55 @@ function applyPortCsv(r, text) {
       }
     if (any) portsChanged++;
   });
-  return { errors: [], ports, changed, portsChanged, rows: parsed.rows.length, ignored };
+  return { errors: [], ports, changed, portsChanged, rows: parsed.rows.length, ignored, warnings: parsed.warnings };
 }
-// Fleet CSV template for any recipe: its switch fields, then per-port columns, with row 1 filled from
-// the page (so checking it reproduces this switch). portMode: "description" (default), "all"
-// (role, vlan, description, plus ip and mask when a port is Routed) or "none".
-function fleetCsvTemplate(r, portMode) {
-  const columns = fleetColumns(r);
-  const values = r.values || {};
-  const row = {};
-  for (const k of columns) row[k] = String(values[k] || "").trim();
-  if (portMode !== "none" && keys(r.template || "").includes("PORTS")) {
-    const byName = new Map((r.ports || []).map((p) => [String(p.name || "").toLowerCase(), p]));
-    const ports = (r.interfaces || []).map((n) => byName.get(String(n).toLowerCase()) || { name: n, role: "", vlan: "", description: "", ip: "", mask: "" });
-    const attrs =
-      portMode === "all"
-        ? ["role", "vlan", "description"].concat(ports.some((p) => p.role === "routed") ? ["ip", "mask"] : [])
-        : ["description"];
-    for (const p of ports)
-      for (const a of attrs) {
-        const h = p.name + " " + a;
-        columns.push(h);
-        row[h] = String(p[a] || "");
-      }
+// SC-14. Only an explicit seed may include local values. Fictional samples include
+// stand-ins for custom fields and port settings as well as the built-in example fields.
+function fleetCsvTemplate(r, portMode, content = "headers") {
+  const copy = csvRecipeCopy(r);
+  const complete = portMode === "complete";
+  const columns = csvFleetColumns(copy);
+  if (complete && keys(copy.template || "").includes("PORTS")) {
+    for (const k of deviceKeys({ ...copy, ports: ROLE_NAMES.map((role) => ({ role })) }))
+      if (!columns.includes(k)) columns.push(k);
   }
-  return { columns, text: columns.length ? toCsv(columns, [row]) : "" };
+  const seeded = content === "seeded";
+  const samples = seeded ? [{}] : content === "fictional" ? [{}, {}] : [];
+  samples.forEach((row, i) => {
+    for (const k of columns)
+      row[k] = seeded ? String((copy.values || {})[k] ?? "") : CONFIG.FLEET_EXAMPLE_VALUES[k] || "Sample " + (i + 1);
+    if (!seeded && i) {
+      if (columns.includes("HOSTNAME")) row.HOSTNAME = "EXAMPLE-SW-02";
+      if (columns.includes("MGMT_IP")) row.MGMT_IP = "192.0.2.12";
+    }
+  });
+  if (copy.routingDomain || copy.switches.some((row) => row.routingDomain)) {
+    columns.push(CSV_DOMAIN_COLUMN);
+    // A blank follows the recipe. Never include any real domain in a shareable example.
+    for (const sample of samples) sample[CSV_DOMAIN_COLUMN] = "";
+  }
+  if (portMode !== "none" && keys(copy.template || "").includes("PORTS")) {
+    const ports = copy.ports.slice(0, (copy.interfaces || []).length);
+    const wantsAddress = (role) => ["ip", "mask"].some((a) => roleAcceptsPortValue(copy, role, a));
+    const addressing = ports.some((p) => wantsAddress(p.role)) || copy.switches.some((row) =>
+      Object.values(row.ports || {}).some((set) => set.role && wantsAddress(set.role.toLowerCase())));
+    const membership = ports.some((p) => p.nativeVlan || p.allowedVlans) || copy.switches.some((row) =>
+      Object.values(row.ports || {}).some((set) => TRUNK_ATTRS.some((a) => set[a] || set[CSV_OMIT[a]])));
+    const attrs = complete ? PORT_ATTRS : portMode === "all"
+      ? ["role", "vlan", "description"].concat(addressing ? ["ip", "mask"] : [], membership ? TRUNK_ATTRS : [])
+      : ["description"];
+    ports.forEach((p, n) => {
+      for (const a of attrs) {
+        const h = p.name + " " + portCsvKey(a);
+        columns.push(h);
+        samples.forEach((row, i) => {
+          const example = { role: n ? "access" : "trunk", vlan: n ? "10" : "", description: "Example " + (i + 1) + " port " + (n + 1) };
+          row[h] = seeded ? String(p[a] ?? "") : example[a] || "";
+        });
+      }
+    });
+  }
+  return { columns, text: columns.length ? toCsv(columns, samples) : "" };
 }
 // Pure apart from reading teamPolicies: the fleet CSV as switch rows (09c-switches.js), checked
 // exactly like the switch list. Keeps the v0.7.3 result shape.
@@ -633,14 +675,16 @@ function checkFleet(r, csvText) {
   const result = { errors: parsed.errors, warnings: parsed.warnings, rows: [], header: parsed.header };
   if (parsed.errors.length) return result;
   result.portCols = parsed.portCols;
-  result.fields = fleetColumns(r); // every bound field, shown per switch in the table
+  result.fields = csvFleetColumns(r, parsed.rows);
   const cols = parsed.portCols.map((label) => {
     const at = label.lastIndexOf(" ");
     return { name: label.slice(0, at), attr: label.slice(at + 1) };
   });
-  const checked = checkSwitchRows(r, parsed.rows, cols.filter((c) => c.attr === "ip").map((c) => c.name));
+  const checked = checkSwitchRows(csvRecipeCopy(r, parsed.rows), parsed.rows);
   result.rows = checked.rows.map((x) => ({
-    n: x.n, values: x.values, inherited: x.inherited,
+    n: x.n,
+    values: Object.fromEntries(result.fields.map((k) => [k, String(x.recipe.values[k] || "")])),
+    inherited: result.fields.filter((k) => !x.row.values[k]),
     portCells: cols
       .filter((c) => (x.row.ports[c.name] || {})[c.attr] !== undefined)
       .map((c) => ({ name: c.name, attr: c.attr, value: x.row.ports[c.name][c.attr] })),
@@ -689,8 +733,9 @@ async function exportSwitchCards(r, results, opts) {
   if (!results.length) throw Error("No switches to export.");
   const bad = results.filter((x) => x.errors.length || x.policy.length);
   if (bad.length) throw Error("Rows with errors: " + badRowsSummary(bad) + "; nothing was exported.");
+  if (!textOnly) await ensureCardFingerprint();
+  const jobId = crypto.randomUUID();
   const n = results.length;
-  const dkeys = deviceKeys(r);
   const lines = [
     (textOnly ? "One text-only ZIP for " : "One SD-card ZIP for each of ") + n + " switch" + (n === 1 ? "" : "es"),
     "",
@@ -711,23 +756,37 @@ async function exportSwitchCards(r, results, opts) {
   lines.push("", "Every editcontent.txt is exactly the text checked for that row.");
   if (textOnly) lines.push("No baseline files are written (All card ZIPs writes the whole cards).");
   lines.push("", "Cancel = no download.");
+  if (!textOnly) lines.push("Estimated size: " + cardEstimate(results), "Packaged baseline SHA-256: " + mediaDigest(baseline),
+    "After requesting downloads, check the ZIPs or folders in Cards. Your browser can block downloads.");
   const ok = await writeDialog({
     title: textOnly ? "Export text-only ZIP?" : "Export SD-card ZIPs?",
     summary: lines.join("\n"),
     // The primary says what it writes: "Download 12 ZIPs + manifest" (final critics, round 12).
     primary: textOnly ? "Download ZIP" : "Download " + n + (n === 1 ? " ZIP" : " ZIPs") + " + manifest",
-    warning: baselineDiffersWarning(),
+    warning: textOnly ? [baselineDiffersWarning(), ...checkSwitchRows(r, r.switches || []).warnings].filter(Boolean).join("\n") : cardSummaryWarning(r),
     // The dialog's switch table marks each card's state against its last export.
     rows: results.map((row) => ({ n: row.n, host: row.host, ip: row.ip, sha256: row.sha256, lines: row.lines,
-      state: exportState(r, row.host, row.sha256).state })),
+      state: textOnly ? exportState(r, row.host, row.sha256, row.bound).state : cardJobState(r, row).state })),
   });
   if (!ok) {
     message(textOnly ? "Text-only export cancelled." : "Card export cancelled.");
     return false;
   }
   const when = new Date();
-  const manifest = ["row\thostname\tmgmt_ip\tfile\teditcontent_sha256\tlines\tbytes"];
-  const folderFor = (row) => (dkeys.includes("HOSTNAME") ? exportHostnameForFile(row.recipe) : "switch-" + row.n);
+  const manifest = ["row\thostname\tmgmt_ip\tfile\teditcontent_sha256\tlines\tbytes\tartifact\tbaseline_sha256\tjob_id\trelease"];
+  const manifestRow = (row, name) => [row.n, row.host, row.ip, name, row.sha256, row.lines, row.bytes,
+    textOnly ? "text" : "sd-zip", textOnly ? "" : mediaDigest(baseline), jobId, RELEASE].join("\t");
+  // Some roles bind HOSTNAME on just part of the list. Use a distinct fallback
+  // per row, and resolve collisions with hostnames or normalized path spellings.
+  const names = new Map(), used = new Set();
+  for (const row of results) {
+    const base = row.host ? exportHostnameForFile(row.recipe) : "switch-" + row.n;
+    let name = base;
+    for (let suffix = 2; used.has(name.toLowerCase()); suffix++) name = base + "-" + suffix;
+    used.add(name.toLowerCase());
+    names.set(row, name);
+  }
+  const folderFor = (row) => names.get(row);
   let recorded = 0;
   try {
     if (textOnly) {
@@ -735,7 +794,7 @@ async function exportSwitchCards(r, results, opts) {
       for (const row of results) {
         const folder = folderFor(row);
         files.push({ path: folder + "/editcontent.txt", blob: new Blob([row.text], { type: "text/plain" }) });
-        manifest.push([row.n, row.host, row.ip, folder + "/editcontent.txt", row.sha256, row.lines, row.bytes].join("\t"));
+        manifest.push(manifestRow(row, folder + "/editcontent.txt"));
       }
       files.push({ path: "fleet-manifest.txt", blob: new Blob([manifest.join("\r\n") + "\r\n"], { type: "text/plain" }) });
       download(await zip(files, when), "switchcard-fleet-" + RELEASE + "-text.zip");
@@ -771,10 +830,11 @@ async function exportSwitchCards(r, results, opts) {
           download(await zip(buildCardFiles({ text: row.text }), when), name);
           if (!(cardRun.noteUntil > Date.now())) message(step); // after zip(), whose own "Packaging" lines would hide it
           recordExport(r, row.host, row.text); // right away, so a later failure keeps this one
+          rememberCard(r, row, jobId);
           recorded++;
           touchAndAutosaveNow(); // and in the browser autosave, so a reload mid-run keeps it too
           if (typeof scheduleRailUpdate === "function") scheduleRailUpdate(); // chips and rows follow the run
-          manifest.push([row.n, row.host, row.ip, name, row.sha256, row.lines, row.bytes].join("\t"));
+          manifest.push(manifestRow(row, name));
           await new Promise((resolve) => setTimeout(resolve, 400));
         }
       } finally {
@@ -789,9 +849,9 @@ async function exportSwitchCards(r, results, opts) {
         touch();
         const done = results.slice(0, recorded).map((x) => x.host || "switch " + x.n);
         message(
-          "Export cancelled after card " + recorded + " of " + n + ". Written: " +
+          "Export cancelled after card " + recorded + " of " + n + ". Requested: " +
             (done.slice(0, 5).join(", ") || "none") + (recorded > 5 ? " and " + (recorded - 5) + " more" : "") +
-            ". The manifest lists only those, and they are recorded as exported. Use Changed and not exported to write the rest.",
+            ". The partial manifest lists those requests. Check the files, retry unverified downloads or use New or changed ZIPs for the rest.",
         );
         return true;
       }
@@ -800,8 +860,8 @@ async function exportSwitchCards(r, results, opts) {
     if (recorded) touch(); // also after a failure, so the rows already downloaded are saved
   }
   message(
-    "Export finished: " + n + " switch" + (n === 1 ? "" : "es") +
-      (textOnly ? " in one text-only ZIP (HOSTNAME/editcontent.txt + fleet-manifest.txt)." : (n === 1 ? " as one card ZIP" : " as separate card ZIPs") + " plus a manifest with every SHA-256. If the browser blocked some downloads, allow multiple downloads for this page and export again.") +
+    "Downloads requested for " + n + " switch" + (n === 1 ? "" : "es") +
+      (textOnly ? " in one text-only ZIP (HOSTNAME/editcontent.txt + fleet-manifest.txt)." : (n === 1 ? " as one card ZIP" : " as separate card ZIPs") + " plus a manifest with every SHA-256. Verify the files below. If the browser blocked some downloads, allow multiple downloads for this page and retry unverified files.") +
       " Each hostname's text is remembered for the next comparison; Save project to keep that.",
   );
   return true;

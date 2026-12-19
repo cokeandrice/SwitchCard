@@ -50,7 +50,7 @@ def test_save_text_only_needs_the_review_tick_and_shows_the_fingerprint_verdict(
     dl = downloads(page)
     assert [x["name"] for x in dl] == ["editcontent.txt"]
     assert dl[0]["text"] == ev(page, "() => $('preview').textContent")
-    assert page.inner_text("#status").startswith("Text exported as editcontent.txt")
+    assert page.inner_text("#status").startswith("Text download requested as editcontent.txt")
     assert page.problems == []
 
 
@@ -97,7 +97,9 @@ def test_bulk_status_points_at_manage_for_the_example_header(page):
         baseline = { model: r.model, version: 'x', files: [{ path: 'a.bin', blob: new Blob(['x']) }] };
         r.switches = countedUpRows(r, [], 2).rows; r.exports = {}; renderAll(); renderPreview(); showView('cards'); }""")
     stub_downloads(page)
-    page.click("#cdAll")
+    assert page.is_disabled("#cdAll")
+    assert "Rows with errors" in page.get_attribute("#cdAll", "title")
+    ev(page, "() => exportCardsBulk('all')")  # the export path also rejects the row
     page.wait_for_function("() => $('status').textContent.includes('nothing was exported')")
     assert ev(page, "() => $('status').textContent") == (
         "Rows with errors: 1, 2 (template still contains the example header). "

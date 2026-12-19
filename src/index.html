@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  SwitchCard v0.8.0 - offline, single-file SD-card builder for Cisco IE switches
+  SwitchCard v0.9.0 - offline, single-file SD-card builder for Cisco IE switches
   (IE3100 / IE3x00 / IE9300) that use an on-switch EEM script to apply editcontent.txt.
 
   What it does: packs a firmware baseline folder + a configuration recipe into an SD-card ZIP
@@ -13,7 +13,7 @@
 
   Not affiliated with Cisco; does not replace Cisco Swap Drive (sync sdflash:). MIT licence.
 -->
-<html lang="en">
+<html lang="en" class="sc-workarea">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -38,13 +38,32 @@
     <!-- ===== Header ===== -->
     <header>
       <div class="brand">
-        <span class="mark" aria-hidden="true"></span>
+        <span class="mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+            <path d="M5 8l5-5h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1zM11 6v4m4-4v4M8 16h8" />
+          </svg>
+        </span>
         <div>
-          <strong>SwitchCard <span id="releaseLabel">/ v0.8.0</span></strong>
+          <strong>SwitchCard <span id="releaseLabel">/ v0.9.0</span></strong>
           <div class="tag">Offline card builder</div>
         </div>
       </div>
+      <div class="wa-project" role="group" aria-label="Project files">
+        <label class="filebutton" title="Open a SwitchCard project or autosave backup (.json)">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+            <path d="M3 18V5h7l2 3h8v3M3 19l3-8h16l-3 8z" />
+          </svg>
+          Open project<input id="projectInput" type="file" accept=".json" class="fileinput" />
+        </label>
+        <button type="button" id="saveProject" title="Download the project as JSON without firmware">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+            <path d="M4 4h12l4 4v12H4zM8 4v6h7V4M8 20v-6h8v6" />
+          </svg>
+          Save project
+        </button>
+      </div>
       <div class="right">
+        <div class="wa-local">Files stay on this computer<span id="autosaveHint" class="autosave" hidden>Workspace saved locally</span></div>
         <label class="theme-pick"
           ><span>Theme</span
           ><select id="themeSelect" aria-label="Colour theme">
@@ -52,7 +71,6 @@
             <option value="dark">Dark</option>
             <option value="light">Light</option></select
         ></label>
-        Files stay on this computer<span id="autosaveHint" class="autosave" hidden>Workspace saved locally</span>
       </div>
     </header>
     <!-- ===== Main shell ===== -->
@@ -63,7 +81,7 @@
         <button type="button" id="railBuild" aria-current="page"><span class="rail-name">Build a card</span></button>
         <button type="button" id="railSwitches"><span class="rail-name">Switches</span><span id="chipSwitches" class="chip"></span></button>
         <button type="button" id="railCards"><span class="rail-name">Cards</span><span id="chipCards" class="chip"></span></button>
-        <button type="button" id="railManage"><span class="rail-name">Manage recipes &amp; baseline</span><span id="chipManage" class="chip"></span></button>
+        <button type="button" id="railManage"><span class="rail-name">Manage<span class="wa-nav-extra"> recipes &amp; baseline</span></span><span id="chipManage" class="chip"></span></button>
       </nav>
       <!-- Status message: docked under the rail, where nothing interactive sits, so it never covers a
            control (operator round 8). message() fills the text and keeps the close control (its
@@ -71,114 +89,149 @@
       <div id="status" role="status" hidden></div>
       </div>
       <div class="views">
+      <div id="storageNotice" class="notice warning" hidden>
+        <strong id="storageReason" role="status"></strong>
+        <span>Save this tab with its drafts before leaving. Firmware files are separate.</span>
+        <div class="actions">
+          <button id="saveSessionCopy" type="button">Save separate copy</button>
+          <button id="reloadSaved" type="button">Reload browser copy</button>
+        </div>
+      </div>
       <div class="top">
         <div>
           <h1 id="viewTitle" tabindex="-1">Prepare a switch card</h1>
           <p class="muted" id="viewSubtitle">
-            One baseline · many recipes · SD root with <code>editcontent.txt</code>
+            Edit device details or ports to see the configuration update.
           </p>
         </div>
+        <button type="button" id="waJumpRows" hidden>Jump to rows</button>
       </div>
       <!-- ===== Build workspace ===== -->
       <section id="build">
+        <p id="waDemo" class="wa-demo" hidden>Public demo · Use sample data here. For real projects, download SwitchCard.html and open the file offline.</p>
         <div class="grid">
           <div>
-            <!-- Quick-start tip, first in the task column so it never takes height from the
-                 preview pane beside it. "Got it" hides it for good (CONFIG.ONBOARD_KEY). -->
-            <div id="onboarding" class="onboard" hidden>
-              <div class="onboard-head">
-                <div>
-                  <strong>Quick start</strong>
+            <div class="card wa-recipe">
+              <div class="wa-heading">
+                <h2><span class="step">1</span><label for="recipe">Configuration recipe</label></h2>
+              </div>
+              <select id="recipe"></select>
+              <button type="button" id="setup">Manage recipes &amp; baseline</button>
+              <details class="wa-about">
+                <summary><span id="waRecipeMode"></span> · Recipe &amp; baseline details</summary>
+                <div id="recipeInfo"></div>
+                <div id="baselineInfo" class="notice"></div>
+                <button type="button" id="waShowGuide">Show quick start &amp; sample fleet</button>
+              </details>
+              <div id="onboarding" class="onboard" hidden>
+                <details>
+                  <summary>Quick start &amp; sample fleet</summary>
                   <ol>
-                    <li>
-                      First time: <strong>Manage recipes &amp; baseline</strong> → load sync-export,
-                      shape recipes.
-                    </li>
-                    <li>Build → device + ports → review → <strong>Export SD-card ZIP</strong>.</li>
-                    <li>Extract ZIP contents to the card <strong>root</strong> (examples block export).</li>
+                    <li>Open a project or choose an example. Change the hostname and find it in the preview.</li>
+                    <li>Review the checks. Select a finding to jump to its source.</li>
+                    <li>Prepare SD cards for factory-new switches or switches reset to defaults. Use a tested recipe and its sync-export folder in Manage.</li>
                   </ol>
-                </div>
-                <button type="button" id="dismissOnboarding">Got it</button>
+                  <button type="button" id="waSample">Add sample fleet</button>
+                  <small>Try a separate practice recipe with three switches and one address to fix.</small>
+                </details>
+                <button type="button" id="dismissOnboarding" aria-label="Dismiss quick start" title="Dismiss quick start">×</button>
               </div>
             </div>
-            <div class="card">
-              <!-- Step 1: recipe picker -->
-              <h2><span class="step">1</span>Choose a configuration</h2>
-              <div class="field">
-                <label for="recipe">Configuration recipe</label
-                ><select id="recipe"></select>
-              </div>
-              <div id="recipeInfo"></div>
-              <div id="baselineInfo" class="notice"></div>
-              <button id="setup">Manage recipes &amp; baseline</button>
-            </div>
-            <div class="card">
+            <div class="card wa-device">
               <!-- Step 2: device identity fields -->
-              <h2><span class="step">2</span>Device details</h2>
+              <div class="wa-heading">
+                <h2><span class="step">2</span>Device details</h2>
+                <a class="wa-jump" href="#waOutput">Checks &amp; preview ↓</a>
+              </div>
+              <div id="buildScope" class="ownership" hidden>
+                <div id="scopeSummary"></div>
+                <div class="actions"><button id="editDefaults" type="button">Edit shared defaults</button></div>
+              </div>
               <div id="fields" class="fields"></div>
-              <div class="actions"><button type="button" id="newSwitch">New switch</button></div>
+              <div class="actions"><button type="button" id="newSwitch">New switch</button>
+                <button type="button" id="undoDefaults" hidden>Undo defaults</button></div>
               <p>
                 <small
-                  >Clears hostname, management IP and every other per-device value. Keeps
-                  MGMT_MASK, MGMT_VLAN, MGMT_LOOPBACK, GATEWAY, SITE and the port roles, VLANs and
-                  descriptions.</small
+                  >A new switch clears device values and routed addresses. It keeps site defaults,
+                  port roles, VLANs and descriptions. With a fleet, start a separate one-off or preview a reset.</small
                 >
               </p>
-              <p><small>Many switches? Use <b>Switches</b> on the left.</small></p>
+              <p><small>Many switches? Use <b>Switches</b><span class="wa-nav-extra"> on the left</span>.</small></p>
             </div>
             <div class="card">
-              <!-- Step 3: ports + bulk VLAN -->
+              <!-- Step 3: shared port assignments -->
               <h2><span class="step">3</span>Port assignments</h2>
               <details class="help-mini" id="portHelp">
                 <summary>Port roles &amp; VLAN tips</summary>
                 <p class="muted">
-                  Names come from your recipe. <strong>Access</strong>: portfast + bpduguard.
-                  <strong>Trunk</strong>: mode trunk only. <code>{{VLANS}}</code> builds Layer-2
-                  <code>vlan</code> lines. Management L3 is the SVI (often Vlan100) or a Loopback,
-                  chosen in the recipe editor; a loopback design also needs a Routed uplink. Bulk-apply
-                  VLAN to checked Access/Trunk. IP/mask columns appear only for Routed ports.
+                  Access takes one VLAN. On a standard Trunk, VLANs to create feed
+                  <code>{{VLANS}}</code> only. Use Trunk settings for a native VLAN or a traffic
+                  restriction. A custom role can use <code>{{VLAN}}</code> in its own commands.
+                  Review the generated lines for your recipe. Only Routed ports take an IP and mask.
                 </p>
               </details>
-              <div id="bulkPorts" class="bulk" hidden>
-                <label class="check"
-                  ><input type="checkbox" id="selectAllPorts" /><span>Select
-                  all</span></label
-                >
-                <span class="bulk-group"
-                  ><input
-                  type="text"
-                  id="bulkVlan"
-                  placeholder="VLAN or list"
-                  aria-label="Bulk VLAN value"
-                  autocomplete="off"
-                />
-                <button type="button" id="applyBulkVlan">Apply VLAN to checked</button></span
-                ><span class="bulk-group"
-                  ><select id="bulkRole" aria-label="Role for checked ports">
-                  <option value="">Role…</option>
-                  <option value="access">Access</option>
-                  <option value="trunk">Trunk</option>
-                  <option value="unused">Unused</option>
-                  <option value="routed">Routed</option>
-                </select>
-                <button type="button" id="applyBulkRole">Set role on checked</button></span>
-                <small
-                  >The VLAN goes to checked Access and Trunk ports; the role goes to every checked
-                  port. The selection stays ticked, so you can do both.</small
-                >
+              <div id="bulkPorts" class="sc-ports" hidden>
+                <div class="sc-port-bar">
+                  <strong id="portHardware"></strong>
+                  <span class="muted">Recipe order · schematic only</span>
+                </div>
+                <div id="portStrip" role="group" aria-label="Select interfaces in recipe order"></div>
+                <div class="sc-port-bar">
+                  <label class="check"><input type="checkbox" id="selectAllPorts" /> Select all</label>
+                  <button type="button" id="portCandidates">Access candidates</button>
+                  <button type="button" id="portClear">Clear</button>
+                  <strong id="portCount" role="status"></strong>
+                </div>
+                <div id="portProtected" role="status" hidden></div>
+                <details class="sc-port-select">
+                  <summary>Select by range, role, media or type</summary>
+                  <div class="sc-port-bar">
+                    <input id="portRange" aria-label="Port range" placeholder="2-6, 9 or Gi1/2-6" autocomplete="off" />
+                    <button type="button" id="selectPortRange">Select range</button>
+                    <select id="portByRole" aria-label="Select ports by role"></select>
+                    <select id="portByMedia" aria-label="Select ports by media or interface type"></select>
+                  </div>
+                  <small>Use positions in recipe order or interface names. Each selector replaces the selection.
+                    Interface types come from names. Verify physical media separately.</small>
+                </details>
+                <div class="sc-port-bar sc-port-profile">
+                  <select id="portProfile" aria-label="Port profile"></select>
+                  <button type="button" id="newPortProfile">New profile</button>
+                  <button type="button" id="editPortProfile" disabled>Edit</button>
+                  <button type="button" id="applyPortProfile" disabled>Review profile</button>
+                </div>
+                <small id="portProfileHint"></small>
+                <div class="sc-port-bar sc-bulk-pairs">
+                  <input type="text" id="bulkVlan" placeholder="VLAN or list" aria-label="Bulk VLAN value" autocomplete="off" />
+                  <button type="button" id="applyBulkVlan">Apply VLAN to checked</button>
+                  <select id="bulkRole" aria-label="Role for checked ports">
+                    <option value="">Role…</option>
+                    <option value="access">Access</option>
+                    <option value="trunk">Trunk</option>
+                    <option value="unused">Unused</option>
+                    <option value="routed">Routed</option>
+                  </select>
+                  <button type="button" id="applyBulkRole">Set role on checked</button>
+                </div>
+                <small id="portVlanHint"></small>
+                <div class="sc-port-bar">
+                  <button type="button" id="undoPortChange" disabled>Undo reviewed change</button>
+                  <span class="muted" id="portUndoNote"></span>
+                </div>
               </div>
               <details id="portCsvPanel" class="port-csv" hidden>
                 <summary>Port CSV: set roles, VLANs and descriptions from a spreadsheet</summary>
                 <p class="muted">
                   <small
-                    >One row per port. Columns: INTERFACE plus any of ROLE, VLAN, DESCRIPTION, IP
-                    and MASK; short names such as Gi1/3 work. An empty cell keeps the current value.
-                    Nothing changes unless every row is valid. Copy table to CSV gives you a
-                    starting file.</small
+                    >Use INTERFACE plus any of ROLE, VLAN, DESCRIPTION, IP and MASK. Short names such as Gi1/3 work.
+                    Keep the same column count on every row. A blank keeps the current setting.
+                    Quote cells with separators, like "Pump, West". Review shared changes before applying.
+                    For individual switches use Port schedule on Switches.</small
                   >
                 </p>
                 <textarea
                   id="portCsv"
+                  aria-label="Port CSV"
                   class="compact"
                   spellcheck="false"
                   placeholder="INTERFACE,ROLE,VLAN,DESCRIPTION&#10;GigabitEthernet1/1,trunk,,Uplink to core&#10;GigabitEthernet1/2,access,10,PLC-01"
@@ -193,6 +246,11 @@
                       class="fileinput"
                   /></label>
                   <button type="button" id="applyPortCsv">Apply to ports</button>
+                </div>
+                <div id="portCsvSummary" class="sc-csv-build sw-import-summary" aria-live="polite"></div>
+                <div class="sc-csv-actions">
+                  <button type="button" id="portCsvBack" hidden>Return to previous text</button>
+                  <button type="button" id="portCsvUndo" hidden>Undo port CSV</button>
                 </div>
               </details>
               <div class="scroll">
@@ -227,25 +285,16 @@
                 <div class="save-block">
                   <strong>Project file</strong>
                   <p class="muted" style="margin: 0">
-                    Recipes + fields as <code>.json</code> (no firmware — reload sync folder next
-                    time).
+                    Use <strong>Open project</strong> or <strong>Save project</strong> in the header
+                    for recipes and fields as <code>.json</code>. Reload the firmware folder next time.
                   </p>
-                  <div class="actions even">
-                    <button id="saveProject">Save project</button
-                    ><label class="filebutton"
-                      >Open project<input
-                        id="projectInput"
-                        type="file"
-                        accept=".json"
-                        class="fileinput"
-                    /></label>
-                  </div>
                 </div>
                 <div class="save-block">
                   <strong>Team package</strong>
                   <p class="muted" style="margin: 0">
-                    Project plus loaded baseline (larger ZIP) for handing off a full kit.
+                    Project and loaded baseline. Includes configuration history and plain-text values. Share privately.
                   </p>
+                  <label id="teamObservationsOption" hidden><input type="checkbox" id="teamObservations" autocomplete="off" /> Include device-test records and notes in the next package</label>
                   <div class="actions even">
                     <button id="savePackage">Save team package</button
                     ><label class="filebutton"
@@ -260,10 +309,12 @@
                 <div class="save-block">
                   <strong>Browser autosave</strong>
                   <p class="muted" style="margin: 0">
-                    Sticky note in <em>this</em> browser only — never stores baseline files.
-                    One autosave per browser profile is shared by all SwitchCard tabs;
-                    use Save project to keep separate workspaces.
+                    Saves recipes, switches and drafts in this browser. Firmware files stay separate.
+                    Other tabs, another browser or moving the HTML file can change which copy you see.
+                    Save a project file to keep a portable copy.
                   </p>
+                  <label class="field-check"><input type="checkbox" id="sessionOnly">Session only · pause workspace autosave in this tab</label>
+                  <small>This leaves earlier browser copies intact. Preferences such as theme are separate.</small>
                   <p id="backupInfo" class="muted" style="margin: 0" hidden></p>
                   <div class="actions">
                     <button id="clearAutosave" type="button">Clear browser autosave</button
@@ -280,11 +331,16 @@
             <div class="card pane">
               <div class="previewhead">
                 <!-- Preview + export. The preview text is byte-for-byte the editcontent.txt that goes in the ZIP. -->
-                <h2>Configuration preview</h2>
-                <span class="badge">editcontent.txt</span>
+                <h2 id="waOutput" tabindex="-1">Configuration preview</h2>
+                <div class="recipe-preview-tools">
+                  <button type="button" id="recipeTraceToggle" aria-controls="recipeTrace" aria-expanded="false">Trace lines</button>
+                  <span class="badge">editcontent.txt</span>
+                </div>
+                <a class="wa-jump" href="#recipe">Back to recipe ↑</a>
               </div>
               <div id="checks"></div>
-              <pre id="preview" tabindex="0"></pre>
+              <div id="recipeTrace" hidden></div>
+              <pre id="preview" tabindex="0" role="region" aria-labelledby="waOutput"></pre>
               <!-- Lines and bytes of the text; on the right, which lines the box shows when it scrolls. -->
               <p class="muted preview-meter" style="margin-top: 6px">
                 <span id="previewMeter"></span><span id="previewCue" aria-live="off"></span>
@@ -312,7 +368,7 @@
                 <div id="exportWhy" class="gate" role="status"></div>
                 <p id="exportNote">
                   <small
-                    >Extract ZIP contents to the SD card <strong>root</strong> (so
+                    >For a <strong>factory-new or reset switch</strong>, extract ZIP contents to the SD card <strong>root</strong> (so
                     <code>editcontent.txt</code> sits beside baseline files). Source folder is never
                     modified.</small
                   >
@@ -355,6 +411,11 @@
                   class="fileinput"
               /></label>
               <div id="baseDetails" class="notice">No firmware files loaded.</div>
+              <div class="baseline-record">
+                <div id="mediaHealth" aria-live="polite"></div>
+                <button id="adoptBaseline" type="button" disabled>Use as reference</button>
+                <button id="compareBaseline" type="button" disabled>Compare inventory</button>
+              </div>
               <details>
                 <summary>View baseline files</summary>
                 <pre id="fileList">No files loaded.</pre>
@@ -379,7 +440,7 @@
               </div>
               <!-- Delete stands apart at the far end: a destructive action never reads as a pair with a safe one. -->
               <div class="actions">
-                <button id="duplicate">Duplicate recipe</button
+                <button id="fieldSettings" type="button">Custom fields</button><button id="duplicate">Duplicate recipe</button
                 ><button id="deleteRecipe" type="button" class="danger aside">Delete recipe</button>
               </div>
               <div class="notice warning" id="exampleNote">
@@ -432,15 +493,19 @@
                     <label for="teamPoliciesEditor">Rules</label>
                     <textarea
                       id="teamPoliciesEditor"
+                      aria-describedby="policyStatus teamPoliciesLive"
                       rows="4"
                       spellcheck="false"
                       placeholder="require transport input ssh&#10;forbid snmp-server community&#10;require ^ip ssh version 2  # a note after two spaces and a hash"
                     ></textarea>
                   </div>
                   <div class="actions">
-                    <button id="applyTeamPolicies" type="button" aria-describedby="teamPoliciesLive">Tidy rules</button>
-                    <span id="teamPoliciesLive" class="muted"><small>Rules apply as you type. Tidy rules removes blank lines and extra spaces and says which rules cannot be evaluated.</small></span>
+                    <button id="applyTeamPolicies" type="button" aria-describedby="teamPoliciesLive">Apply rules</button>
+                    <button id="previewPolicies" type="button">Preview across recipes</button>
+                    <button id="discardPolicies" type="button">Discard rules draft</button>
                   </div>
+                  <div id="policyStatus" role="status" class="notice"></div>
+                  <div id="teamPoliciesLive" class="muted"><small>Review changes before applying. A draft blocks output and stays in project files. Up to 50 non-empty lines of 300 characters each, including comments. For every explicit interface stanza use <code>require-each</code> or <code>forbid-each</code> with a pattern. Review unsupported syntax manually.</small></div>
                   <details class="sku-notes">
                     <summary>Rule syntax</summary>
                     <p>
@@ -463,11 +528,102 @@
               </details>
             </div>
           </div>
-          <div class="card">
+          <div class="card" id="recipeEditor">
             <!-- Recipe editor -->
-            <div class="previewhead" style="margin-bottom: 12px">
+            <div class="previewhead recipe-editor-head" style="margin-bottom: 12px">
               <h2 style="margin: 0">Recipe editor</h2>
+              <button type="button" id="recipeWide" aria-controls="recipeWorkbench" aria-expanded="false">Wide workbench</button>
             </div>
+            <div id="recipeWorkbench" hidden>
+              <div class="rw-bar">
+                <strong id="rwName"></strong>
+                <label class="rw-resize" for="rwSplit">Editor width
+                  <input id="rwSplit" type="range" min="35" max="65" value="50" />
+                </label>
+                <button type="button" id="rwOpenAssistant">From known-good text</button>
+              </div>
+              <details id="rwImpact">
+                <summary id="rwCount" aria-live="polite">Comparing switches…</summary>
+                <div id="rwRows"></div>
+              </details>
+              <p id="rwProblem" role="alert" hidden></p>
+              <div class="rw-split">
+                <div>
+                  <label for="rwSection">Edit draft</label>
+                  <select id="rwSection">
+                    <option value="template">Configuration template</option>
+                    <option value="mgmtSources">Management sources</option>
+                    <option value="roleAccess">Access role</option>
+                    <option value="roleTrunk">Trunk role</option>
+                    <option value="roleUnused">Unused role</option>
+                    <option value="roleRouted">Routed role</option>
+                    <option value="interfaces">Interface list</option>
+                  </select>
+                  <div class="rw-actions" id="rwInsertBar">
+                    <input id="rwKey" aria-label="Placeholder name" list="rwKeys" placeholder="Placeholder or custom name" autocomplete="off" spellcheck="false" />
+                    <datalist id="rwKeys"></datalist>
+                    <button id="rwInsert" type="button">Insert token</button>
+                  </div>
+                  <div id="rwEditorHost"></div>
+                  <small id="rwEditNote" role="status"></small>
+                </div>
+                <div id="rwReviewPane">
+                  <label for="rwSample">Preview for</label>
+                  <select id="rwSample"></select>
+                  <div class="rw-actions" id="rwModes" role="group" aria-label="Review draft">
+                    <button type="button" aria-pressed="true" data-mode="rwOutput">Output</button>
+                    <button type="button" aria-pressed="false" data-mode="rwDiff">Changes</button>
+                    <button type="button" aria-pressed="false" data-mode="rwChecks">Checks</button>
+                  </div>
+                  <pre id="rwOutput" tabindex="0" aria-label="Draft output"></pre>
+                  <pre id="rwDiff" class="diff" tabindex="0" aria-label="Applied to draft changes" hidden></pre>
+                  <div id="rwChecks" tabindex="0" hidden></div>
+                  <small id="rwMeter"></small>
+                  <div id="rwTrace" hidden></div>
+                </div>
+              </div>
+              <details id="recipeAssistant">
+                <summary>Turn known-good text into a template</summary>
+                <p class="muted">Paste tested text, select one literal and name its field. Only the proposed template enters
+                  browser recovery when you choose Replace draft template. Scratch stays in this tab until you change recipes, reload or clear it. This comparison cannot infer topology or verify commands.</p>
+                <label for="rwOriginal">Original configuration</label>
+                <textarea id="rwOriginal" spellcheck="false" autocomplete="off"></textarea>
+                <div class="rw-actions">
+                  <input id="rwLiteralKey" aria-label="Device placeholder name" list="rwDeviceKeys" placeholder="HOSTNAME or a custom field" autocomplete="off" spellcheck="false" />
+                  <datalist id="rwDeviceKeys"></datalist>
+                  <button id="rwReplace" type="button">Replace selection</button>
+                  <button id="rwUndo" type="button">Undo replacement</button>
+                  <button id="rwClear" type="button">Clear scratch</button>
+                </div>
+                <p id="rwAssistantNote" role="status"></p>
+                <details>
+                  <summary>Compare another configuration (optional)</summary>
+                  <label for="rwOther">Second configuration</label>
+                  <textarea id="rwOther" spellcheck="false" autocomplete="off"></textarea>
+                  <div id="rwSuggestions"></div>
+                </details>
+                <div id="rwRoundTrip" hidden>
+                  <div class="rw-split">
+                    <div><h3>Proposed template</h3><pre id="rwCandidate" tabindex="0"></pre></div>
+                    <div><h3>Rendered with original values</h3><pre id="rwRendered" tabindex="0"></pre></div>
+                  </div>
+                  <label for="rwNormalize">Compare the rendered text with</label>
+                  <select id="rwNormalize">
+                    <option value="lines">Pasted text with CRLF line endings only</option>
+                    <option value="output">SwitchCard formatting (tabs to spaces, trim file end, one final CRLF)</option>
+                  </select>
+                  <p id="rwVerdict" role="status"></p>
+                  <pre id="rwRoundDiff" class="diff" tabindex="0" aria-label="Round-trip differences"></pre>
+                  <label id="rwReviewLabel" hidden><input type="checkbox" id="rwReviewed" />I reviewed every difference.</label>
+                  <p><small>Only the template goes into the draft. Check the sample switch with its actual values before Apply.
+                    Fill new fields in Build after Apply.</small></p>
+                  <button id="rwUse" type="button">Replace draft template</button>
+                </div>
+              </details>
+              <p class="muted rw-save-note">Save project includes the applied recipe only. Browser autosave can recover an unapplied draft separately.
+                Check the save status before closing.</p>
+            </div>
+            <div id="recipeCompact">
             <h3 class="ed-group">Recipe</h3>
             <div class="field">
               <label for="recipeName">Recipe name</label><input id="recipeName" />
@@ -497,6 +653,10 @@
             <label class="example-flag" title="An example recipe cannot export a card or its text. Untick, replace the &quot;! EXAMPLE ONLY&quot; header line in the template, then Apply recipe changes."
               ><input id="exampleFlag" type="checkbox" /><span>Example recipe <small>(blocks export until unticked and applied)</small></span></label
             >
+            <div id="recipeHeaderHelp" hidden>
+              Practice text blocks export. Replace the example header with your tested text, clear the example flag and Apply.
+              <button type="button" id="recipeSelectHeader">Select example header</button>
+            </div>
             <h3 class="ed-group">Template</h3>
             <div class="field">
               <label for="template">Configuration template</label>
@@ -640,6 +800,7 @@
                 >
               </p>
             </details>
+            </div>
             <!-- Pinned to the window's bottom while the editor runs below it: Apply is in reach at
                  any scroll position. -->
             <div class="actions even ed-apply">
@@ -658,39 +819,65 @@
       </section>
       <!-- ===== Switches / Cards views (filled in by 09c/10c) ===== -->
       <section id="switches" hidden>
-        <div class="card">
-          <div class="field">
-            <label for="swRecipe">Configuration recipe</label><select id="swRecipe"></select>
+        <div class="card fleet-desk">
+          <div class="sw-toolbar" id="swFleetToolbar">
+            <div class="field fleet-recipe">
+              <label for="swRecipe" class="wa-sr-only">Configuration recipe</label><select id="swRecipe"></select>
+            </div>
+            <div class="tool-group sw-add" role="group" aria-labelledby="swAddLabel">
+              <label class="wa-sr-only" id="swAddLabel" for="swCount">Number of switches to add</label>
+              <input id="swCount" type="number" min="1" max="500" step="1" value="1" />
+              <button type="button" id="swAdd" title="Count the hostname and management IP up from the last row, or start from Device details">Add numbered</button>
+            </div>
+            <div class="tool-group sc-csv-tools" role="group" aria-label="Import switches and port settings">
+              <button type="button" id="swImport" title="Add or replace switches from CSV or pasted text">Import CSV</button>
+              <button type="button" id="swSchedule" title="Import or export one row per hostname and interface">Port schedule</button>
+              <button type="button" id="swPaste" title="Preview a tab-separated rectangle in the switch grid">Paste range</button>
+              <button type="button" id="swCsvUndo" hidden>Undo import</button>
+            </div>
+            <button type="button" id="swOptions" aria-expanded="true" aria-controls="swTransferPanel">CSV templates &amp; exports</button>
           </div>
-          <!-- Toolbar: counted-up rows, CSV in/out, remove all -->
-          <div class="sw-toolbar">
-            <div class="tool-group" role="group" aria-labelledby="swAddLabel">
-              <label class="tool-label" id="swAddLabel" for="swCount">Add switches</label>
-              <span class="sw-add"
-                ><input id="swCount" type="number" min="1" max="500" step="1" value="1" aria-label="Number of switches to add" /><button
-                  type="button"
-                  id="swAdd"
-                  title="Adds this many rows after the last one, counting the hostname and management IP up from the last row (or from Device details)"
-                >Add, numbered from last</button></span
-              >
-            </div>
-            <div class="tool-group" role="group" aria-labelledby="swCsvLabel">
-              <span class="tool-label" id="swCsvLabel">CSV</span>
-              <button type="button" id="swImport" title="Add or replace switches from a CSV file or pasted text">Import</button>
-              <button type="button" id="swExport">Export</button>
-              <span class="sw-template"
-                ><select id="swTemplateMode" aria-label="Columns in the CSV template" title="Columns in the CSV template">
-                  <option value="description">Template: fields + port descriptions</option>
-                  <option value="all">Template: fields + all port settings</option>
-                  <option value="none">Template: switch fields only</option></select
-                ><button type="button" id="swTemplate" title="Download an empty CSV with these columns; row 1 is the switch on Build a card">Download template</button></span
-              >
-            </div>
-            <div class="tool-group tool-end">
-              <button type="button" id="swRemoveAll" class="danger" title="Remove every switch from the list">Remove all</button>
+          <div id="swTransferPanel">
+            <div class="sc-csv-template" role="group" aria-label="CSV template and export">
+              <select id="swTemplateMode" aria-label="Columns in the CSV template">
+                <option value="description">Fields + descriptions</option>
+                <option value="all">Fields + active port settings</option>
+              <option value="complete">All roles + all port settings</option>
+                <option value="none">Switch fields only</option>
+              </select>
+              <select id="swTemplateData" aria-label="Rows in the CSV template">
+                <option value="headers">Headers only</option>
+                <option value="fictional">Fictional rows</option>
+                <option value="seeded">Seed with current values</option>
+              </select>
+              <button type="button" id="swTemplatePreview">Preview columns</button>
+              <button type="button" id="swTemplate">Download template</button>
+              <button type="button" id="swExport" title="Save overrides and preserve inherited cells">Export for editing</button>
+              <button type="button" id="swSnapshot" title="Save effective values with the recipe version">Resolved snapshot</button>
             </div>
           </div>
-          <p id="swNotes" class="muted" hidden></p>
+          <div id="swFleetTools" hidden>
+            <div class="fleet-controls">
+              <input id="swSearch" type="search" autocomplete="off" aria-label="Search switches"
+                placeholder="Hostname, IP or description" aria-controls="swRows" title="Search hostnames, IPs, port descriptions, domains or #row" />
+              <select id="swFilter" aria-label="Filter switches" aria-controls="swRows">
+                <option value="all">All switches</option>
+                <option value="errors">Errors</option>
+                <option value="collisions">Repeated IPs</option>
+                <option value="overrides">Port overrides</option>
+                <option value="changed">Changed text</option>
+              </select>
+              <button type="button" id="swClearFilters">Clear</button>
+              <button type="button" id="swNextIssue">Next issue</button>
+              <span class="fleet-actions">
+                <button type="button" id="swDuplicate" disabled>Duplicate selected</button>
+                <button type="button" id="swDomains">Routing domains</button>
+                <button type="button" id="swRemoveAll" class="danger" title="Remove every switch from the list">Remove all</button>
+              </span>
+            </div>
+            <p id="swMatchCount" class="muted" role="status"></p>
+          </div>
+          <div id="swNotes" hidden></div>
         </div>
         <div class="sw-layout">
           <div class="sw-main">
@@ -716,8 +903,9 @@
             </div>
           </div>
           <!-- Side panel for the selected row -->
-          <aside id="swPanel" class="card">
+          <div id="swPanel" class="card" role="region" aria-labelledby="swPanelTitle">
             <h2 id="swPanelTitle" tabindex="-1">Selected switch</h2>
+            <p id="swDomainInfo" class="muted" hidden></p>
             <ul id="swChecks" class="sw-checks"></ul>
             <!-- The selected row's actions live here (and inline under the row while the panel sits
                  below the grid), not as icons on every row. -->
@@ -726,18 +914,18 @@
               ><button type="button" id="swRemoveRow" class="sw-remove danger" title="Remove this switch">Remove</button>
             </div>
             <p id="swPanelEmpty" class="muted" hidden>Select a row to see its checks and its editcontent.txt.</p>
-            <pre id="swPreview" tabindex="0"></pre>
+            <pre id="swPreview" tabindex="0" role="group" aria-label="Selected switch configuration"></pre>
             <!-- Which lines the box shows when it scrolls (the same cue as Build's preview). -->
             <p class="muted preview-meter sw-preview-meter"><span id="swPreviewCue" aria-live="off"></span></p>
             <details id="swDiffPanel" hidden>
               <summary id="swDiffSummary">Changes since the last export</summary>
               <pre id="swDiff" class="diff"></pre>
             </details>
-          </aside>
+          </div>
         </div>
       </section>
       <section id="cards" hidden>
-        <div class="card">
+        <div class="card card-desk">
           <div class="field">
             <label for="cdRecipe">Configuration recipe</label><select id="cdRecipe"></select>
           </div>
@@ -745,8 +933,19 @@
           <!-- Bulk exports: every row, only new and changed rows, or one text-only ZIP -->
           <div class="sw-toolbar cd-toolbar">
             <button type="button" id="cdAll" class="primary">All card ZIPs</button>
-            <button type="button" id="cdChanged">Changed and new only</button>
+            <button type="button" id="cdChanged">New or changed ZIPs</button>
+            <button type="button" id="cdRetry">Retry unverified</button>
             <button type="button" id="cdText">Text-only ZIP</button>
+          </div>
+          <div class="card-plan">
+            <span id="cdEstimate" class="muted"></span>
+            <div class="batch-plan">
+              <label for="cdBatchSize">Batch size</label>
+              <select id="cdBatchSize">
+                <option>1</option><option>5</option><option selected>10</option><option>25</option><option>50</option>
+              </select>
+              <button id="cdBatch" type="button">Next batch</button>
+            </div>
           </div>
           <!-- Bulk card export in progress: which card, and a way to stop after it -->
           <div id="cdProgress" class="cd-progress" hidden>
@@ -755,8 +954,42 @@
             <span class="cd-progress-hint muted">Other views stay closed until the export ends, so it keeps its pace.</span>
           </div>
         </div>
+        <div class="card verify-panel">
+          <div class="verify-heading">
+            <h2>Check downloaded files</h2>
+            <details><summary>What does this check?</summary>
+              <p class="muted">The browser can block a download. Select the original SwitchCard ZIPs or an extracted root folder to compare every file with the current configuration and baseline. Read only. Device behavior still needs a lab test.</p>
+            </details>
+          </div>
+          <div class="verify-tools">
+            <label for="verifyTarget">Match against</label>
+            <select id="verifyTarget"><option value="fleet">All listed switches</option></select>
+            <label class="filebutton">Check ZIPs<input id="verifyZips" type="file" multiple accept=".zip" class="fileinput" /></label>
+            <label class="filebutton">Check folder<input id="verifyFolder" type="file" webkitdirectory multiple class="fileinput" /></label>
+          </div>
+          <p id="buildEvidence" class="muted"></p>
+          <p class="muted" id="verificationWhy" hidden></p>
+          <div id="verificationResult" role="status" class="notice read-result" hidden></div>
+          <details id="fieldRecord"><summary>Field checklist &amp; test record</summary>
+            <p>Record an operator observation for one target above. Keep credentials and site secrets out. Saved in projects and browser recovery. Team packages omit these observations by default. SD contents stay unchanged.</p>
+            <div id="fieldStatus"></div>
+            <div class="verify-tools">
+              <button type="button" id="recordField">Record external test</button>
+              <button type="button" id="fieldSheet">Download checklist</button>
+            </div>
+          </details>
+        </div>
         <div class="card">
           <p id="cdSummary" class="cd-summary"></p>
+          <div class="cd-filters">
+            <label for="cdSearch">Find</label><input type="search" id="cdSearch" placeholder="Hostname, IP or port description" />
+            <label for="cdFilter">Show</label><select id="cdFilter">
+              <option value="all">All switches</option><option value="bad">Errors</option>
+              <option value="todo">New or changed ZIPs</option><option value="requested">Awaiting verification</option>
+              <option value="verified">Verified files</option>
+            </select>
+            <span id="cdVisible" role="status" class="muted"></span>
+          </div>
           <div class="scroll">
             <table id="cdTable">
               <thead>
@@ -765,7 +998,8 @@
                   <th>Hostname</th>
                   <th>Management IP</th>
                   <th>Status</th>
-                  <th>Last export</th>
+                  <th>Configuration text</th>
+                  <th>SD files</th>
                   <th><span class="visually-hidden">Export</span></th>
                 </tr>
               </thead>
@@ -780,14 +1014,13 @@
               own ZIP download; the browser may ask once to allow multiple downloads. A manifest
               with every SHA-256 follows a bulk export. <em>Text-only ZIP</em> holds
               <code>HOSTNAME/editcontent.txt</code> per switch plus <code>fleet-manifest.txt</code>.
-              Last export compares with the text remembered per hostname; Save project to keep
-              it.</small
+              Text history belongs to the hostname. SD status belongs to this switch and the files checked. Save project to keep both.</small
             >
           </p>
         </div>
       </section>
       <footer>
-        SwitchCard <strong>0.8.0</strong> · offline · CSP <code>connect-src 'none'</code> · not
+        SwitchCard <strong>0.9.0</strong> · offline · CSP <code>connect-src 'none'</code> · not
         affiliated with Cisco · Swap Drive (<code>sync sdflash:</code>) remains Cisco’s flash↔SD
         path · MIT.
       </footer>

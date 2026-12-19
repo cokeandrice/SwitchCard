@@ -12,8 +12,8 @@ let railTimer = null;
 // Build's subtitle, restored when leaving a view that shows its own line.
 const BUILD_SUBTITLE = [...$("viewSubtitle").childNodes].map((n) => n.cloneNode(true));
 const VIEW_SUBTITLES = {
-  switches: "Empty cells use Device details from Build a card.",
-  cards: "One SD-card ZIP per switch; Last export shows what changed since.",
+  switches: "Blank cells use Device details on Build except fields required per switch.",
+  cards: "Request one ZIP per switch. Check the downloaded files to verify each card.",
   manage: "Firmware baseline, recipes, templates and team rules. Recipe edits take effect after Apply recipe changes.",
 };
 // Shows one view. Leaving the recipe editor is refused while it holds an unapplied draft.
@@ -44,9 +44,15 @@ function showView(name, opts) {
   }
   // A status line from another view is stale once the view changes: it goes (a message sent
   // after the change, such as "Project opened", stays).
-  if (name !== currentView) $("status").hidden = true;
+  const changing = name !== currentView;
+  if (changing) {
+    workarea.leaveView(currentView);
+    $("status").hidden = true;
+  }
   currentView = name;
+  $("waJumpRows").hidden = !["switches", "cards"].includes(name) || !current()?.switches?.length;
   for (const v of Object.keys(VIEW_SECTIONS)) {
+    $(VIEW_SECTIONS[v]).inert = v !== name;
     $(VIEW_SECTIONS[v]).hidden = v !== name;
     const b = $(VIEW_RAIL[v]);
     if (v === name) b.setAttribute("aria-current", "page");
@@ -55,14 +61,32 @@ function showView(name, opts) {
   $("viewTitle").textContent = VIEW_TITLES[name];
   if (VIEW_SUBTITLES[name]) $("viewSubtitle").textContent = VIEW_SUBTITLES[name];
   else $("viewSubtitle").replaceChildren(...BUILD_SUBTITLE.map((n) => n.cloneNode(true)));
-  if (name === "manage" && !editorPending) loadEditor();
+  if (name === "manage" && !editorPending && (changing || recipeAssistant.owner !== current())) loadEditor();
   if (name === "manage" && typeof growEditorTextareas === "function") growEditorTextareas();
+  if (name === "build") renderBuildScope();
   if (name === "build" && typeof sizeBuildPane === "function") sizeBuildPane();
   if (name === "switches" && typeof renderSwitches === "function") renderSwitches();
   if (name === "cards" && typeof renderCards === "function") renderCards();
+  if (changing) workarea.enterView(name);
   scheduleRailUpdate();
   return true;
 }
+$("waJumpRows").onclick = () => {
+  if (busy || !["switches", "cards"].includes(currentView)) return;
+  const cards = currentView === "cards";
+  const table = $(cards ? "cdTable" : "swTable");
+  const rows = table.querySelectorAll("tr[data-row]:not([hidden])");
+  const node = cards ? rows[0]?.querySelector(".cd-status") :
+    rows[0]?.querySelector("td:not([hidden]) input[data-key]:not(:disabled)") || rows[0]?.querySelector(".sw-ports");
+  if (!node) {
+    $(cards ? "cdSearch" : "swSearch").focus();
+    return;
+  }
+  if (cards) {
+    node.focus({ preventScroll: true });
+    node.scrollIntoView({ block: "center", inline: "nearest" });
+  } else workarea.focusCell(node);
+};
 // Chip texts are recomputed 250 ms after the last change, not on every keystroke.
 function scheduleRailUpdate() {
   clearTimeout(railTimer);
@@ -79,19 +103,20 @@ function updateRail() {
   const res = rows.length ? checkSwitchRows(r, rows) : { rows: [] };
   // Team-policy hits block export, so they count as errors here too (fail closed).
   const bad = res.rows.filter((x) => x.errors.length || x.policy.length).length;
+  $("waJumpRows").hidden = !["switches", "cards"].includes(currentView) || !rows.length;
   // One format on every chip ("12 switches · 4 errors", "6 of 12 up to date"); the error count is
   // its own red span, so the number of switches keeps the chip colour.
   const chip = $("chipSwitches");
   chip.replaceChildren(rows.length ? rows.length + (rows.length === 1 ? " switch" : " switches") : "no switches yet");
   if (bad) chip.append(" · ", el("span", { className: "chip-err" }, bad + (bad === 1 ? " error" : " errors")));
   chip.classList.toggle("chip-bad", bad > 0);
-  const up = res.rows.filter((x) => exportState(r, x.host, x.sha256).state === "current").length;
-  $("chipCards").textContent = rows.length ? up + " of " + rows.length + " up to date" : "nothing to export yet";
+  const up = res.rows.filter((x) => cardJobState(r, x).state === "verified").length;
+  $("chipCards").textContent = rows.length ? up + " of " + rows.length + " verified" : "nothing to export yet";
   // An unapplied recipe draft locks the other views: the chip says so before a click finds out.
   $("chipManage").replaceChildren(baseline ? baseline.version : "no baseline");
   if (editorPending) $("chipManage").append(" · ", el("span", { className: "chip-err" }, "draft not applied"));
   // The open Cards view follows the same changes (recipe, switches, template, baseline, policies).
-  if (currentView === "cards" && typeof renderCards === "function") renderCards();
+  if (currentView === "cards" && typeof renderCards === "function") renderCards(res);
 }
 
 // --- Switches view: one row per switch (Device details are the defaults), CSV in and out,
@@ -103,11 +128,12 @@ let swGridKey = null; // recipe id + columns + row ids the table body was built 
 function renderSwitches() {
   const r = current();
   const rows = r.switches || [];
-  const cols = fleetColumns(r);
-  const gridKey = JSON.stringify([r.id, cols, rows.map((x) => x.id)]);
+  const cols = fleetGridColumns(r, rows);
+  const gridKey = JSON.stringify([r.id, cols, r.fieldSpecs, rows.map((x) => x.id)]);
   if (gridKey !== swGridKey) buildSwitchGrid(cols, rows);
   swGridKey = gridKey;
   patchSwitchGrid(r);
+  restoreFleetReview(r);
 }
 // Short column headers for the common fields, so headers stay on one line; the title has the rest.
 const SW_SHORT_LABELS = { MGMT_IP: "Mgmt IP", MGMT_MASK: "Mask", MGMT_VLAN: "VLAN", GATEWAY: "Gateway", MGMT_LOOPBACK: "Loopback" };
@@ -149,11 +175,13 @@ function buildSwitchGrid(cols, rows) {
     );
   });
   $("swRows").replaceChildren(...body);
+  workarea.prepareColumns(cols);
 }
 // Status text for one checked row: "OK", "OK · 2 notes" or "3 errors"; the title lists them all.
 // Team-policy hits block export, so they count as errors (fail closed).
 function switchStatus(x) {
-  const notes = x.warnings.length;
+  const collisions = fleetCollisionNotes(x);
+  const notes = x.warnings.length + collisions.length;
   const n = x.errors.length + x.policy.length;
   // The kind of error sits under the count ("1 error · duplicate", "· policy", "· bad IP"): a red
   // cell alone would not say what is wrong. Read off the checks, which keep their own wording.
@@ -162,7 +190,7 @@ function switchStatus(x) {
     text: n
       ? n + (n === 1 ? " error" : " errors") + (kind ? " · " + kind : "")
       : "OK" + (notes ? " · " + notes + (notes === 1 ? " note" : " notes") : ""),
-    title: [...x.errors, ...x.policy.map((p) => "Team policy: " + p), ...x.warnings].join("\n"),
+    title: [...x.errors, ...x.policy.map((p) => "Team policy: " + p), ...collisions.map((f) => f.text), ...x.warnings].join("\n"),
     bad: n > 0,
   };
 }
@@ -220,7 +248,10 @@ function patchSwitchGrid(r) {
   const byId = new Map(res.rows.map((x) => [x.row.id, x]));
   const defs = r.values || {};
   const defaults = $("swRows").querySelector("tr.defaults");
-  if (defaults) for (const td of defaults.querySelectorAll("td[data-key]")) td.textContent = String(defs[td.dataset.key] || "");
+  if (defaults) for (const td of defaults.querySelectorAll("td[data-key]")) {
+    const spec = r.fieldSpecs?.[td.dataset.key], value = defs[td.dataset.key];
+    td.textContent = spec?.scope === "row" ? "Per switch" : spec?.sensitive && value ? "••••" : String(value || "");
+  }
   for (const tr of $("swRows").querySelectorAll("tr[data-row]")) {
     const x = byId.get(tr.dataset.row);
     if (!x) continue;
@@ -239,24 +270,33 @@ function patchSwitchGrid(r) {
       const k = input.dataset.key;
       const own = vals[k] == null ? "" : String(vals[k]);
       if (input !== document.activeElement && input.value !== own) input.value = own;
-      const inherited = String(defs[k] || "");
+      const sensitive = r.fieldSpecs?.[k]?.sensitive;
+      const inputType = sensitive ? "password" : "text";
+      if (input.type !== inputType) input.type = inputType;
+      const inherited = r.fieldSpecs?.[k]?.scope === "row" ? "" : sensitive && defs[k] ? "••••" : String(defs[k] || "");
       if (input.placeholder !== inherited) input.placeholder = inherited;
       input.classList.toggle("inherit", own === "");
       const err = cellErrors.get(k);
       input.classList.toggle("cell-bad", !!err);
       // The title holds the check, else the whole value (a long one ends in an ellipsis in the cell).
-      const title = err || own;
+      const title = err || (sensitive ? "" : own);
       if (err) input.setAttribute("aria-invalid", "true");
       else if (input.hasAttribute("aria-invalid")) input.removeAttribute("aria-invalid");
       if (title) {
         if (input.title !== title) input.title = title;
       } else if (input.hasAttribute("title")) input.removeAttribute("title");
+      const unused = !x.bound.includes(k);
+      input.classList.toggle("fleet-inactive", unused);
+      if (unused) input.setAttribute("aria-description", "Unused by this switch’s current roles. Its value is kept.");
+      else if (input.hasAttribute("aria-description")) input.removeAttribute("aria-description");
     }
     const set = Object.values(x.row.ports || {}).filter((p) => p && Object.keys(p).length).length;
     const pb = tr.querySelector("button.sw-ports");
-    pb.textContent = set ? set + (set === 1 ? " override" : " overrides") : "Port table";
+    const portLabel = set ? set + (set === 1 ? " override" : " overrides") : "Port table";
+    if (pb.textContent !== portLabel) pb.textContent = portLabel;
     const label = "Ports of switch " + x.n + ", " + (set ? set + (set === 1 ? " setting of its own" : " settings of its own") : "all from the port table");
     if (pb.getAttribute("aria-label") !== label) pb.setAttribute("aria-label", label);
+    workarea.nameRow(tr, pb, x);
     pb.classList.toggle("has-set", set > 0);
     const st = switchStatus(x);
     const td = tr.querySelector("td.status");
@@ -285,13 +325,13 @@ function patchSwitchGrid(r) {
   // Nothing to export or remove from an empty list: the two buttons stay where they are (the
   // toolbar keeps one shape) but are disabled, and their title says why.
   $("swExport").disabled = !rows.length;
-  $("swExport").title = rows.length ? "Download the list as CSV" : "No switches to export yet";
+  $("swExport").title = rows.length ? "Export only overrides. Blanks follow Build." : "No switches to export yet";
+  $("swSnapshot").disabled = $("swSchedule").disabled = $("swPaste").disabled = !rows.length;
+  csvUpdateUndo(r);
   $("swRemoveAll").disabled = !rows.length;
   $("swRemoveAll").title = rows.length ? "Remove every switch from the list" : "The list is already empty";
-  $("swNotes").textContent = res.warnings.join(" ");
-  $("swNotes").hidden = !res.warnings.length;
   if (!byId.has(swSelectedId)) swSelectedId = null;
-  renderSwitchPanel(r, swSelectedId ? byId.get(swSelectedId) : null);
+  refreshFleetView(r, res, byId);
   // The sideways hint above the grid is part of its layout: set now, with the rows, not a frame
   // later from the ResizeObserver, so the rows never move down under a key or a menu just opened.
   const box = $("swTable").closest(".scroll");
@@ -311,6 +351,7 @@ PANEL_BELOW.addEventListener("change", () => {
 });
 function renderSwitchPanel(r, x) {
   const checks = $("swChecks");
+  showFleetSelection(x);
   $("swPanelEmpty").hidden = !!x;
   $("swPreview").hidden = !x;
   // The selected row's Copy below and Remove, in the panel.
@@ -336,7 +377,7 @@ function renderSwitchPanel(r, x) {
   }
   const title = "Switch " + x.n + (x.host ? " · " + x.host : "");
   const items = [
-    ...x.findings.map((f) => ({ level: f.level, text: f.text, where: f.where })),
+    ...fleetCollisionNotes(x), ...x.findings,
     // Team-policy results are listed even while the row has other errors (the row check stops at
     // the first kind; the panel shows both, as Build does).
     ...(x.policy.length ? x.policy : x.errors.length && x.text ? policyViolations(x.text, teamPolicies) : [])
@@ -347,7 +388,7 @@ function renderSwitchPanel(r, x) {
   const tr = PANEL_BELOW.matches ? [...$("swRows").querySelectorAll("tr[data-row]")].find((t) => t.dataset.row === x.row.id) : null;
   const detail = $("swRows").querySelector("tr.sw-detail");
   const detailOk = tr ? detail && detail.dataset.for === x.row.id && tr.nextElementSibling === detail : !detail;
-  const checksKey = JSON.stringify([x.row.id, title, items.map((f) => [f.level, f.text, f.where || null])]);
+  const checksKey = JSON.stringify([x.row.id, title, items]);
   if (checksKey !== swPanelKeys.checks || !detailOk) {
     swPanelKeys.checks = checksKey;
     $("swPanelTitle").textContent = title;
@@ -357,7 +398,8 @@ function renderSwitchPanel(r, x) {
     const ctx = { view: "switches", rowId: x.row.id };
     const checkList = (ul) => {
       for (const f of items) {
-        const b = el("button", { type: "button", className: "finding-link", onclick: () => focusFinding(f.where, { ...ctx, text: f.text }) }, f.text);
+        const b = el("button", { type: "button", className: "finding-link", title: fleetFindingHint(f),
+          onclick: () => focusFinding(f.where, { ...ctx, text: f.text, issue: f }) }, f.text);
         // The whole line is the target (round 12): a press on the line's own edge runs the jump.
         ul.append(el("li", { className: f.level === "error" ? "bad" : "warn", onclick: (e) => { if (e.target.tagName === "LI") b.click(); } }, b));
       }
@@ -378,6 +420,7 @@ function renderSwitchPanel(r, x) {
             el("button", { type: "button", title: "Copy this switch below itself", onclick: () => copySwitchRow(x.row.id) }, "Copy below"),
             el("button", { type: "button", className: "danger", title: "Remove this switch", onclick: () => removeSwitchRow(x.row.id) }, "Remove")))));
     }
+    workarea.nameActions(actions, tr && tr.nextElementSibling, title);
   }
   // The text as it is, one block per line (as Build's preview), so a line wider than the panel
   // wraps with a hanging indent and the box's textContent stays the text itself.
@@ -400,12 +443,11 @@ function renderSwitchPanel(r, x) {
   }
 }
 function selectSwitch(id) {
-  if (id === swSelectedId) return;
+  if (id === swSelectedId && swFleet.shown.has(id)) return;
   swSelectedId = id;
   for (const tr of $("swRows").querySelectorAll("tr[data-row]")) tr.classList.toggle("selected", tr.dataset.row === id);
-  const r = current();
-  const x = checkSwitchRows(r, r.switches || []).rows.find((y) => y.row.id === id);
-  renderSwitchPanel(r, x || null);
+  if (swFleet.pinned || !swFleet.shown.has(id)) applyFleetFilter(id);
+  else renderSwitchPanel(current(), swFleet.byId.get(id) || null);
 }
 // Sets (or, when empty, deletes) one cell of a row and patches the table.
 function setSwitchCell(input, value) {
@@ -440,7 +482,8 @@ function copySwitchRow(id) {
 // Puts focus on a row's first cell and scrolls it to the middle of the list.
 function focusSwitchRow(id) {
   const tr = [...$("swRows").querySelectorAll("tr[data-row]")].find((t) => t.dataset.row === id);
-  const input = tr && tr.querySelector("input[data-key]");
+  if (tr && tr.hidden) selectSwitch(id); // e.g. a jump from Cards outside the current filter
+  const input = tr && (tr.querySelector("input[data-key]") || tr.querySelector(".sw-ports"));
   if (!input) return false;
   input.focus();
   input.scrollIntoView({ block: "center" });
@@ -462,131 +505,16 @@ async function removeSwitchRow(id) {
   touch();
   renderSwitches();
   // Focus the next row (or the previous one, or Add counted up when the list is empty).
-  const next = rows[Math.min(Math.max(j, 0), rows.length - 1)];
-  if (next) focusSwitchRow(next.id);
-  else $("swAdd").focus();
+  const next = swFleet.matches.find((x) => x.n > j) || swFleet.matches.at(-1);
+  if (next) focusSwitchRow(next.row.id);
+  else $(rows.length ? "swSearch" : "swAdd").focus();
   message("Removed " + what + ".");
 }
-// Columns of a CSV header that are neither used by the recipe nor port columns.
+// CSV parsing, review, downloads and one-step undo live in 10d-imports.js.
 function ignoredCsvColumns(text, parsed) {
+  if (parsed.ignoredColumns) return parsed.ignoredColumns;
   const p = parseCsv(text);
-  const raw = p.rawHeader || p.header;
-  return p.header.filter((h, i) => !portColumnOf(raw[i]) && !parsed.header.includes(h));
-}
-// Import CSV: paste, Load file or Start from template, a live summary, then Add after / Replace.
-function openImportDialog() {
-  const r = current();
-  normalizePorts(r);
-  const columns = el("p", { className: "muted fleet-columns" });
-  const ex = fillFleetColumnsLine(columns, r);
-  const box = el("textarea", { rows: 8, placeholder: ex.text, ariaLabel: "CSV text" });
-  box.spellcheck = false;
-  const file = el("input", { type: "file", accept: ".csv,.txt,text/csv,text/plain", className: "fileinput" });
-  const summary = el("div", { className: "sw-import-summary", ariaLive: "polite" });
-  let parsed = null,
-    loadError = "",
-    buttons = [];
-  const refresh = () => {
-    const text = box.value;
-    parsed = text.trim() ? switchRowsFromCsv(r, text) : null;
-    const room = CONFIG.MAX_FLEET_ROWS - (r.switches || []).length;
-    const ok = !!parsed && !parsed.errors.length && parsed.rows.length > 0;
-    const p = (cls, t) => summary.append(el("p", { className: cls }, t));
-    summary.replaceChildren();
-    if (loadError) p("bad", loadError);
-    if (!parsed) p("muted", "Paste a CSV, load a file or start from the template.");
-    else if (parsed.errors.length) for (const e of parsed.errors) p("bad", e);
-    else {
-      p("", parsed.rows.length + (parsed.rows.length === 1 ? " row" : " rows") + " found.");
-      p("", "Columns used: " + (parsed.header.join(", ") || "none") + ".");
-      // Which rows fall back to Device details (an empty cell in a used column), so a silent
-      // inheritance is never a surprise after Add (round 11).
-      for (const line of inheritedCellsSummary(parsed, r)) p("", line);
-      const ignored = ignoredCsvColumns(text, parsed);
-      if (ignored.length) p("", "Ignored columns: " + ignored.join(", ") + ".");
-      if (parsed.portCols.length) p("", "Port columns: " + parsed.portCols.join(", ") + ".");
-      for (const w of parsed.warnings) if (!w.startsWith("Columns not used")) p("warn", w);
-      if (parsed.rows.length > room)
-        p("warn", "Adding would pass " + CONFIG.MAX_FLEET_ROWS + " switches (the list has " + (r.switches || []).length + "); use Replace the list.");
-      const have = (r.switches || []).length;
-      if (have) p("notice warning", "Replace drops the " + have + " switch" + (have === 1 ? "" : "es") + " in the list.");
-    }
-    if (parsed && parsed.decodeProblems)
-      p("bad", parsed.decodeProblems + (parsed.decodeProblems === 1 ? " cell" : " cells") + " could not be read as UTF-8 — save the CSV as UTF-8." +
-        (parsed.decodeWhere && parsed.decodeWhere.length ? " Where: " + listFew(parsed.decodeWhere, 5) + "." : ""));
-    const btn = (label) => buttons.find((b) => b.textContent === label);
-    if (buttons.length) {
-      const add = btn("Add to the list"),
-        replace = btn("Replace the list");
-      add.disabled = !ok || parsed.rows.length > room;
-      replace.disabled = !ok;
-      // Replace drops the rows in the list: never the filled primary while it would.
-      replace.classList.toggle("danger", (r.switches || []).length > 0);
-    }
-  };
-  file.addEventListener("change", async () => {
-    const f = file.files[0];
-    if (!f) return;
-    try {
-      loadError = "";
-      if (f.size > 2 * 1024 * 1024) loadError = "CSV file is too large (max 2 MiB).";
-      else box.value = await f.text();
-    } finally {
-      file.value = "";
-    }
-    refresh();
-  });
-  box.addEventListener("input", () => {
-    loadError = "";
-    refresh();
-  });
-  const fromTemplate = el("button", {
-    type: "button",
-    onclick: () => {
-      box.value = fleetCsvTemplate(r, $("swTemplateMode").value).text;
-      loadError = "";
-      refresh();
-    },
-  }, "Start from template");
-  const body = el("div", {},
-    columns, box,
-    el("div", { className: "actions" }, el("label", { className: "filebutton" }, "Load file", file), fromTemplate),
-    summary);
-  return showDialog({
-    title: "Import CSV",
-    body,
-    // Replace the list (drops it) stands apart at the left; Cancel and the primary, safe Add to
-    // the list at the right.
-    actions: [
-      { label: "Replace the list", value: "replace", disabled: true, aside: true },
-      { label: "Cancel", value: null },
-      { label: "Add to the list", value: "add", primary: true, disabled: true },
-    ],
-    onOpen: (dlg) => {
-      dlg.classList.add("dlg-wide");
-      buttons = [...dlg.querySelectorAll(".dialog-actions button")];
-      refresh();
-      box.focus();
-    },
-  }).then((choice) => {
-    if (!choice || !parsed || parsed.errors.length || !parsed.rows.length) {
-      // Cancel or Esc: said at once, so an earlier "Imported …" status never reads as this run's
-      // result (operator round 5).
-      message("Import cancelled; the switch list is unchanged.");
-      return;
-    }
-    const before = (r.switches || []).length;
-    r.switches = choice === "replace" ? parsed.rows : (r.switches || []).concat(parsed.rows);
-    swSelectedId = null;
-    touch();
-    if (currentView === "switches") renderSwitches();
-    const n = parsed.rows.length;
-    // Rows that arrived with errors are named at once, not only in the rail chip.
-    const bad = checkSwitchRows(r, r.switches).rows.filter((x) => parsed.rows.includes(x.row) && (x.errors.length || x.policy.length)).map((x) => x.n);
-    message("Imported " + n + " switch" + (n === 1 ? "" : "es") +
-      (choice === "replace" ? (before ? ", replacing the " + before + " in the list." : ".") : " after the " + before + " in the list.") +
-      (bad.length ? " " + bad.length + (bad.length === 1 ? " has errors (row " : " have errors (rows ") + listFew(bad, 6) + "); the Status column says what is wrong." : ""));
-  });
+  return p.header.filter((h, i) => h !== CSV_RECIPE_COLUMN && !portColumnOf(p.rawHeader[i]) && !parsed.header.includes(h));
 }
 // "3 rows take SITE from Device details (Packaging hall): rows 3, 4, 5." per used column with an
 // empty cell; a column every row fills says nothing. Columns not in the file are inherited by
@@ -595,13 +523,14 @@ function inheritedCellsSummary(parsed, r) {
   const out = [];
   const defs = (r && r.values) || {};
   for (const k of parsed.header || []) {
+    if (k === CSV_DOMAIN_COLUMN || r.fieldSpecs?.[k]?.scope === "row") continue;
     const rows = [];
     parsed.rows.forEach((row, i) => {
       const v = row.values ? row.values[k] : undefined;
       if (v == null || String(v).trim() === "") rows.push(i + 1);
     });
     if (!rows.length) continue;
-    const d = String(defs[k] == null ? "" : defs[k]).trim();
+    const d = r.fieldSpecs?.[k]?.sensitive && defs[k] ? "••••" : String(defs[k] == null ? "" : defs[k]).trim();
     out.push((rows.length === parsed.rows.length ? "Every row takes " : rows.length + (rows.length === 1 ? " row takes " : " rows take ")) +
       k + " from Device details" + (d ? " (" + (d.length > 40 ? d.slice(0, 39) + "…" : d) + ")" : " (empty there)") +
       (rows.length === parsed.rows.length ? "." : ": " + (rows.length === 1 ? "row " : "rows ") + listFew(rows, 8) + "."));
@@ -617,6 +546,7 @@ function listFew(items, few) {
 function openPortsDialog(row, focus) {
   const r = current();
   normalizePorts(r);
+  if (currentView === "switches" && swSelectedId !== row.id) selectSwitch(row.id);
   const lower = (s) => String(s).toLowerCase();
   const ownKey = (name) => {
     const ks = Object.keys(row.ports || {});
@@ -627,37 +557,102 @@ function openPortsDialog(row, focus) {
     const k = ownKey(name);
     return k === undefined ? {} : row.ports[k] || {};
   };
-  // baseRole: the port table's role; ip/mask go when the resulting role is not Routed.
+  // Keep temporarily incompatible overrides in the dialog only. Arrowing through
+  // roles must not discard user-entered values when the operator returns to one.
+  const parked = new Map();
+  const pinned = new Map((r.interfaces || []).map((name) => [name, lower(ownSet(name).role || "")]));
   const setOwn = (name, attr, value, baseRole) => {
-    if (!row.ports) row.ports = {};
     const found = ownKey(name);
+    if (found === undefined && value === "") return;
+    if (!row.ports) row.ports = {};
     const k = found === undefined ? name : found;
     const set = { ...(row.ports[k] || {}) };
+    if (CSV_OMIT[attr]) delete set[CSV_OMIT[attr]];
+    for (const [key, omit] of Object.entries(CSV_OMIT)) if (attr === omit) delete set[key];
     if (value === "") delete set[attr];
     else set[attr] = value;
-    if (attr === "role" && (value || baseRole) !== "routed") {
-      delete set.ip;
-      delete set.mask;
+    if (attr === "role") {
+      const role = value || baseRole, held = parked.get(name) || {};
+      for (const key of ["ip", "mask", ...TRUNK_ATTRS, ...TRUNK_ATTRS.map((a) => CSV_OMIT[a])]) {
+        const keep = key === "ip" || key === "mask" ? roleAcceptsPortValue(r, role, key) : role === "trunk";
+        if (keep && Object.hasOwn(held, key)) {
+          set[key] = held[key];
+          delete held[key];
+        } else if (!keep && Object.hasOwn(set, key)) {
+          held[key] = set[key];
+          delete set[key];
+        }
+      }
+      if (Object.keys(held).length) parked.set(name, held);
+      else parked.delete(name);
     }
+    if (JSON.stringify(set) === JSON.stringify(row.ports[k])) return;
     if (Object.keys(set).length) row.ports[k] = set;
     else delete row.ports[k];
     touch();
   };
-  const changed = () => {
-    if (currentView === "switches") patchSwitchGrid(r);
+  const count = el("strong", { className: "sc-port-own-count", role: "status" });
+  const updateCount = () => {
+    const n = Object.values(row.ports || {}).filter((s) => s && Object.keys(s).length).length;
+    count.textContent = n + (n === 1 ? " port override" : " port overrides") +
+      (parked.size ? " · Done drops settings unused by the new role on " + listFew([...parked.keys()], 3) + "." : "");
   };
   const wrap = el("div", {});
+  // The page behind a modal is inert. Keep each current error and its
+  // accessible description beside the editable control inside this dialog.
+  const refreshErrors = () => {
+    const errors = new Map();
+    const key = (name, attr) => lower(name) + ":" + attr;
+    for (const f of swFleet.byId.get(row.id)?.findings || []) {
+      const w = f.where;
+      if (f.level !== "error" || f.owner !== "switch" || w?.kind !== "port") continue;
+      const id = key(w.name, w.trunkAttr || w.attr);
+      if (!errors.has(id)) errors.set(id, new Set());
+      errors.get(id).add(f.text);
+    }
+    wrap.querySelectorAll("input[data-port], select[data-port]").forEach((control, i) => {
+      const id = "sc-port-error-" + i;
+      const messages = errors.get(key(control.dataset.port, control.dataset.attr));
+      const old = control.parentNode.querySelector("#" + id);
+      if (!old && !messages) return;
+      const refs = (control.getAttribute("aria-describedby") || "").split(/\s+/).filter((v) => v && v !== id);
+      if (messages) {
+        const note = old || el("small", { id, className: "sc-port-error" });
+        const message = [...messages].join(" ");
+        if (note.textContent !== message) note.textContent = message;
+        if (!old) control.after(note);
+        control.setAttribute("aria-invalid", "true");
+        refs.push(id);
+      } else {
+        old.remove();
+        control.removeAttribute("aria-invalid");
+      }
+      if (refs.length) control.setAttribute("aria-describedby", refs.join(" "));
+      else control.removeAttribute("aria-describedby");
+    });
+  };
+  const changed = () => {
+    updateCount();
+    if (currentView === "switches") patchSwitchGrid(r);
+    refreshErrors();
+  };
+  wrap.addEventListener("focusin", (event) => {
+    const target = event.target;
+    requestAnimationFrame(() => {
+      if (target === document.activeElement) target.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+  });
   const draw = (want) => {
+    updateCount();
     const eff = switchRowRecipe(r, row).rr.ports;
     const tbody = el("tbody");
     const ports = (r.interfaces || []).map((name) => {
       const e = eff.find((p) => lower(p.name) === lower(name)) || { name, role: "unused" };
       const own = ownSet(name);
-      return { name, e, own, effRole: own.role || e.role };
+      return { name, e, own, effRole: (own.role || e.role).toLowerCase() };
     });
-    // Address columns only when a port is Routed (as on Build); other ports never take an address.
-    const showAddr = ports.some((p) => p.effRole === "routed" || p.own.ip !== undefined || p.own.mask !== undefined);
-    for (const { name, e, own, effRole } of ports) {
+    const showAddr = ports.some((p) => ["ip", "mask"].some((a) => roleAcceptsPortValue(r, p.effRole, a) || p.own[a] !== undefined));
+    for (const [index, { name, e, own, effRole }] of ports.entries()) {
       const role = el("select", { dataPort: name, dataAttr: "role", ariaLabel: name + " role" },
         ROLE_NAMES.map((v) => option(v, v[0].toUpperCase() + v.slice(1))));
       if (own.role && !ROLE_NAMES.includes(own.role)) role.append(option(own.role, own.role + " (unknown)"));
@@ -666,21 +661,89 @@ function openPortsDialog(row, focus) {
       const baseRole = (r.ports.find((p) => lower(p.name) === lower(name)) || { role: "unused" }).role;
       role.addEventListener("change", () => {
         // Choosing the table's own role follows the table again instead of pinning a copy.
-        setOwn(name, "role", role.value === baseRole ? "" : role.value, baseRole);
+        setOwn(name, "role", role.value === baseRole && pinned.get(name) !== baseRole ? "" : role.value, baseRole);
         draw({ name, attr: "role" });
         changed();
       });
-      const cell = (attr) => {
-        const input = el("input", { dataPort: name, dataAttr: attr, ariaLabel: name + " " + attr, autocomplete: "off" });
+      const tr = el("tr"), ownership = el("td");
+      const updateOwnership = (set) => {
+        const isOwn = Object.keys(set).length > 0;
+        if (ownership.firstChild && tr.classList.contains("own") === isOwn) return;
+        tr.classList.toggle("own", isOwn);
+        ownership.replaceChildren(isOwn
+          ? el("button", {
+            type: "button", className: "use-table", dataPort: name, title: "Drop this switch's settings for " + name + " and follow the port table", ariaLabel: "Use table for " + name,
+            onclick: () => {
+              const k = ownKey(name);
+              parked.delete(name);
+              pinned.delete(name);
+              if (k !== undefined) delete row.ports[k];
+              touch();
+              draw({ name, attr: "role" });
+              changed();
+            },
+          }, "Use table")
+          : el("span", { className: "muted" }, "follows the table"));
+      };
+      updateOwnership(own);
+      const cell = (attr, label) => {
+        const input = el("input", { dataPort: name, dataAttr: attr, ariaLabel: name + " " + (label || attr), autocomplete: "off" });
         input.value = own[attr] == null ? "" : String(own[attr]);
-        input.placeholder = String(e[attr] || "");
-        input.classList.toggle("inherit", input.value === "");
-        input.disabled = (attr === "ip" || attr === "mask") && effRole !== "routed";
+        input.disabled = (attr === "ip" || attr === "mask") && !roleAcceptsPortValue(r, effRole, attr);
+        const td = label ? el("div", { className: "sc-trunk-value" }, el("label", {}, label, input)) : el("td", {}, input);
+        const omitTrunk = label ? el("button", { type: "button", ariaLabel: "Omit " + label + " from " + name }) : null;
+        const source = attr === "description" ? el("small", { id: "sc-port-source-" + index, className: "sc-port-source" }) : null;
+        const sync = (effective, set) => {
+          const omitted = CSV_OMIT[attr] && set[CSV_OMIT[attr]] === true;
+          const inherited = !omitted && !set[attr];
+          const resolved = String(effective[attr] || "");
+          input.placeholder = omitted ? "Omitted" : resolved;
+          input.classList.toggle("inherit", inherited);
+          if (omitTrunk) {
+            omitTrunk.textContent = omitted ? "Use shared" : "Omit";
+            omitTrunk.setAttribute("aria-label", (omitted ? "Use shared " : "Omit ") + label + " for " + name);
+          }
+          if (source) source.textContent = omitted ? "Omitted on this switch" :
+            (inherited ? "Shared" : "This switch") + " · " + (resolved || "empty");
+        };
+        sync(e, own);
+        // Keep the live input (and its caret). Re-resolve after the override has been removed
+        // so the placeholder, ownership and preview follow the same inheritance rules.
+        const refresh = () => {
+          const effective = findPortByName(switchRowRecipe(r, row).rr.ports, name);
+          const set = ownSet(name);
+          sync(effective, set);
+          updateOwnership(set);
+          changed();
+        };
+        if (omitTrunk) {
+          omitTrunk.addEventListener("click", () => {
+            const flag = CSV_OMIT[attr], omitted = ownSet(name)[flag] === true;
+            input.value = "";
+            setOwn(name, omitted ? attr : flag, omitted ? "" : true);
+            refresh();
+            input.focus();
+          });
+          td.append(omitTrunk);
+        }
+        if (source) {
+          input.setAttribute("aria-describedby", source.id);
+          const descriptionAction = (label, omit) => el("button", {
+            type: "button", dataPort: name, ariaLabel: label + " for " + name,
+            onclick: () => {
+              input.value = "";
+              setOwn(name, omit ? "omitDescription" : "description", omit ? true : "");
+              refresh();
+              input.focus({ preventScroll: true });
+            },
+          }, label);
+          td.append(source, el("div", { className: "sc-port-description-actions" },
+            descriptionAction("Use shared", false), descriptionAction("Omit description", true)));
+        }
         input.addEventListener("input", () => {
           const v = cleanInput(input, name + " " + attr, attr !== "description");
           setOwn(name, attr, v);
-          input.classList.toggle("inherit", v === "");
-          changed();
+          refresh();
         });
         // Addresses and VLANs: the ends are trimmed when the field is committed, never while typing.
         if (attr !== "description")
@@ -688,8 +751,7 @@ function openPortsDialog(row, focus) {
             const t = trimOnCommit(input);
             if (t === null) return;
             setOwn(name, attr, t);
-            input.classList.toggle("inherit", t === "");
-            changed();
+            refresh();
           });
         // As in the grid: several lines or cells pasted into one field are refused, not joined.
         input.addEventListener("paste", (ev) => {
@@ -699,34 +761,30 @@ function openPortsDialog(row, focus) {
           ev.preventDefault();
           message("Not pasted: that text holds several lines or cells, and one field takes one value. Paste a single line.");
         });
-        return el("td", {}, input);
+        return td;
       };
-      // Use table only where this switch sets something; other ports just follow the table.
-      const isOwn = Object.keys(own).length > 0;
-      const useTable = isOwn
-        ? el("button", {
-          type: "button", className: "use-table", dataPort: name, title: "Drop this switch's settings for " + name + " and follow the port table", ariaLabel: "Use table for " + name,
-          onclick: () => {
-            const k = ownKey(name);
-            if (k !== undefined) delete row.ports[k];
-            touch();
-            // The button is gone now; focus stays in the dialog on this port's Role.
-            draw({ name, attr: "role" });
-            changed();
-          },
-        }, "Use table")
-        : el("span", { className: "muted" }, "follows the table");
-      const addr = (attr) => (effRole === "routed" ? cell(attr) : el("td", { className: "muted-cell", title: "Only a Routed port takes an address" }, "—"));
-      tbody.append(el("tr", { className: isOwn ? "own" : "" },
-        el("td", {}, name), el("td", {}, role), cell("vlan"), cell("description"),
-        showAddr ? [addr("ip"), addr("mask")] : [], el("td", {}, useTable)));
+      const addr = (attr) => (roleAcceptsPortValue(r, effRole, attr) ? cell(attr) : el("td", { className: "muted-cell", title: "This role does not use this address field" }, "—"));
+      const vlanCell = cell("vlan");
+      if (effRole === "trunk" && (portTools.standardTrunk(r) || TRUNK_ATTRS.some((a) => own[a]))) {
+        const special = TRUNK_ATTRS.some((a) => own[a] || own[CSV_OMIT[a]]);
+        vlanCell.prepend(el("small", { className: "muted" }, "Create VLANs"));
+        vlanCell.append(el("details", { className: "sc-trunk-editor", open: special },
+          el("summary", {}, "Trunk settings"),
+          cell("nativeVlan", "Native VLAN"), cell("allowedVlans", "Allowed VLANs"),
+          el("small", { className: "muted" }, "Omit leaves the command out of the new file.")));
+      }
+      tr.append(
+        el("td", {}, name), el("td", {}, role), vlanCell, cell("description"),
+        ...(showAddr ? [addr("ip"), addr("mask")] : []), ownership);
+      tbody.append(tr);
     }
     const unknown = Object.keys(row.ports || {}).filter((k) => switchOverrideIface(k, r.interfaces) === null);
     const heads = ["Interface", "Role", "VLAN", "Description", ...(showAddr ? ["IP", "Mask"] : []), "Own settings"];
     wrap.replaceChildren(
       el("p", { className: "muted" },
-        "Typing sets a value for this switch only; everything else follows the port table on Build a card. Use table drops this switch's settings for that port."),
+        "Clear a field to follow the shared port table on Build. Omit description leaves this switch’s description blank. Use table resets every setting on that port."),
       el("p", { className: "sw-ports-legend" },
+        count,
         el("span", {}, el("span", { className: "swatch inherit" }), "dashed, italic: from the port table"),
         el("span", {}, el("span", { className: "swatch" }), "solid: set for this switch")),
       (r.interfaces || []).length
@@ -754,9 +812,17 @@ function openPortsDialog(row, focus) {
         : "",
     );
     watchScrollHints(wrap);
+    refreshErrors();
     if (want) {
-      const t = [...wrap.querySelectorAll("[data-port]")].find((n) => lower(n.dataset.port) === lower(want.name) && n.dataset.attr === want.attr);
-      if (t) t.focus();
+      const attr = want.attr === "trunkSettings"
+        ? TRUNK_ATTRS.find((key) => ownSet(want.name)[key]) || "nativeVlan" : want.attr;
+      const targets = [...wrap.querySelectorAll("[data-port]")].filter((n) => lower(n.dataset.port) === lower(want.name));
+      const t = targets.find((n) => n.dataset.attr === attr) || targets.find((n) => n.dataset.attr === "role");
+      if (t) {
+        const details = t.closest("details");
+        if (details) details.open = true;
+        t.focus();
+      }
     }
   };
   draw();
@@ -777,7 +843,7 @@ function openPortsDialog(row, focus) {
     title: "Ports · switch " + n + (host ? " (" + host + ")" : ""),
     body: wrap,
     actions: [{ label: "Cancel", value: false }, { label: "Done", value: true, primary: true }],
-    note: "Changes apply as you type and are kept (and autosaved) only when you press Done; Cancel or Esc puts the ports back as they were.",
+    note: "Done keeps these changes. Cancel or Esc restores the previous ports.",
     onOpen: (dlg) => {
       // dlg-ports: beside the side panel (not over it) from 1300 px, so its preview stays in view.
       dlg.classList.add("dlg-wide", "dlg-ports");
@@ -819,9 +885,17 @@ function focusFinding(where, ctx) {
   const lower = (s) => String(s).toLowerCase();
   const r = current();
   const row = ctx && ctx.view === "switches" ? (r.switches || []).find((x) => x.id === ctx.rowId) : null;
-  const go = (view) => currentView === view || showView(view);
+  const issue = row && (ctx.issue || swFleet.byId.get(row.id)?.findings.find((f) => fleetIssueKey(f.where) === fleetIssueKey(w)));
+  if (row) trackFleetIssue(row, w);
+  const go = (view) => {
+    if (currentView === view) return true;
+    if (row && currentView === "switches") saveFleetReview(row);
+    return showView(view);
+  };
   const swCell = (key) => {
     if (!row || !go("switches")) return null;
+    selectSwitch(row.id);
+    workarea.revealColumn(key);
     return [...$("swRows").querySelectorAll("input[data-row][data-key]")]
       .find((n) => n.dataset.row === row.id && n.dataset.key === key) || null;
   };
@@ -835,16 +909,30 @@ function focusFinding(where, ctx) {
   switch (w.kind) {
     case "field":
     case "row":
-      target = swCell(w.key);
+      if (issue?.owner !== "shared" || !$("value_" + w.key)) target = swCell(w.key);
       if (!target && go("build")) target = $("value_" + w.key);
       break;
     case "port":
-      if (row && switchPortCells(r, row).some((c) => lower(c.name) === lower(w.name) && c.attr === w.attr)) {
-        // The row sets this value itself: open its Ports dialog on that cell.
+      if (issue?.owner === "role" && go("manage")) {
+        const { role, line } = issue.source;
+        target = $("role" + role[0].toUpperCase() + role.slice(1));
+        if (target && line) {
+          const lines = target.value.split("\n");
+          const start = lines.slice(0, line - 1).reduce((n, s) => n + s.length + 1, 0);
+          if (line <= lines.length) target.setSelectionRange(start, start + lines[line - 1].length);
+        }
+        break;
+      }
+      if (row && (issue?.owner === "switch" || fleetPortOwner(r, switchPortCells(r, row), w) === "switch")) {
         if (!go("switches")) return null;
-        openPortsDialog(row, { name: w.name, attr: w.attr });
-        const t = document.activeElement;
-        if (t && t.closest("dialog") && t.dataset.port) {
+        selectSwitch(row.id);
+        const attr = w.trunkAttr || w.attr;
+      openPortsDialog(row, { name: w.name, attr });
+        const controls = [...topDialog().querySelectorAll("[data-port]")].filter((n) => lower(n.dataset.port) === lower(w.name));
+        const t = controls.find((n) => n.dataset.attr === attr && !n.disabled) ||
+          controls.find((n) => n.dataset.attr === "role" || n.classList.contains("remove-unknown"));
+        if (t) {
+          t.focus({ preventScroll: true });
           t.scrollIntoView({ block: "center" });
           return flashTarget(t);
         }
@@ -942,15 +1030,15 @@ $("swRows").addEventListener("input", (e) => {
   const k = t.dataset.key;
   setSwitchCell(t, cleanInput(t, fieldLabel(k), /(?:^|_)(?:IP|MASK|VLAN|LOOPBACK)$|^GATEWAY$/.test(k)));
 });
-// Several lines or spreadsheet cells pasted into one cell would join into one value: refused with
-// a pointer to Import CSV. Surrounding spaces and line breaks alone are fine (trimmed as before).
+// Preserve surrounding tab cells. A single trailing newline is a normal one-cell paste.
 $("swRows").addEventListener("paste", (e) => {
   const t = e.target;
   if (!t.matches("input[data-key]") || !e.clipboardData) return;
-  const text = e.clipboardData.getData("text/plain").trim();
-  if (!/[\r\n\t]/.test(text)) return;
+  const text = e.clipboardData.getData("text/plain");
+  if (!/[\r\n\t]/.test(text.replace(/(?:\r\n|\n|\r)$/, ""))) return;
   e.preventDefault();
-  message("Not pasted: that text holds several lines or cells, and one cell takes one value. To fill many switches, use Import CSV (a header row, then one row per switch).");
+  message("Review the range before pasting. Use Import CSV for data with a header.");
+  openPasteDialog(t, text);
 });
 // Trim when the cell loses focus, not while typing.
 $("swRows").addEventListener("change", (e) => {
@@ -965,13 +1053,14 @@ $("swRows").addEventListener("change", (e) => {
 // Arrow Up/Down and Enter (Shift+Enter up) move to the same column of the next row.
 $("swRows").addEventListener("keydown", (e) => {
   const t = e.target;
-  if (!t.matches("input[data-key]")) return;
+  if (e.isComposing || !t.matches("input[data-key]")) return;
   const dir = e.key === "ArrowDown" || (e.key === "Enter" && !e.shiftKey) ? 1 : e.key === "ArrowUp" || e.key === "Enter" ? -1 : 0;
   if (!dir) return;
-  const trs = [...$("swRows").querySelectorAll("tr[data-row]")];
-  const next = trs[trs.indexOf(t.closest("tr")) + dir];
+  const step = dir > 0 ? "nextElementSibling" : "previousElementSibling";
+  let next = t.closest("tr")[step];
+  while (next && (!next.dataset.row || next.hidden)) next = next[step];
   e.preventDefault();
-  if (next) next.querySelector('input[data-key="' + CSS.escape(t.dataset.key) + '"]').focus();
+  if (next) workarea.focusCell(next.querySelector('input[data-key="' + CSS.escape(t.dataset.key) + '"]'));
 });
 $("swRows").addEventListener("focusin", (e) => {
   const tr = e.target.closest("tr[data-row]");
@@ -1023,10 +1112,12 @@ function openRowMenu(button, id, opener) {
   // Focus goes back to the opener first: a confirm dialog opened by the item then returns to it.
   const run = (fn) => () => { closeRowMenu(true); fn(id); };
   const item = (label, cls, title, fn) =>
-    el("button", { type: "button", role: "menuitem", className: cls, title, tabIndex: -1, onclick: run(fn) }, label);
+    el("button", { type: "button", role: "menuitem", className: cls, title, ariaLabel: label + ", " + who, tabIndex: -1, onclick: run(fn) }, label);
   const menu = el("div", { className: "sw-row-menu", role: "menu", ariaLabel: "Actions for " + who },
+    el("span", { className: "wa-menu-name", ariaHidden: "true" }, who),
     item("Copy below", "", "Copy " + who + " below itself", copySwitchRow),
-    item("Remove", "danger", "Remove " + who, removeSwitchRow));
+    item("Remove", "danger", "Remove " + who, removeSwitchRow),
+    item("Duplicate and increment", "", "Preview numbered copies of " + who, openDuplicateSwitch));
   menu.addEventListener("keydown", (e) => {
     const items = [...menu.querySelectorAll("[role=menuitem]")];
     const at = items.indexOf(document.activeElement);
@@ -1040,13 +1131,12 @@ function openRowMenu(button, id, opener) {
   });
   // Under the button, right-aligned to it (fixed, so the scrolling grid box never clips it; a
   // scroll or resize closes it).
-  const at = button.getBoundingClientRect();
-  menu.style.top = Math.round(at.bottom + 4) + "px";
-  menu.style.right = Math.max(8, Math.round(window.innerWidth - at.right)) + "px";
+  const at = (opener || button).getBoundingClientRect();
   document.body.append(menu);
+  workarea.placeMenu(menu, opener || button);
   rowMenu = { menu, button, at, opener: opener && opener !== button && opener.closest("#swRows tr[data-row]") ? opener : null };
   button.setAttribute("aria-expanded", "true");
-  menu.querySelector("[role=menuitem]").focus();
+  menu.querySelector("[role=menuitem]").focus({ preventScroll: true });
 }
 document.addEventListener("mousedown", (e) => {
   if (rowMenu && !rowMenu.menu.contains(e.target) && e.target !== rowMenu.button) closeRowMenu(false);
@@ -1060,7 +1150,7 @@ document.addEventListener("focusin", (e) => {
 // menu is anchored, and the menu stays.
 document.addEventListener("scroll", () => {
   if (!rowMenu) return;
-  const now = rowMenu.button.getBoundingClientRect();
+  const now = (rowMenu.opener || rowMenu.button).getBoundingClientRect();
   if (Math.abs(now.bottom - rowMenu.at.bottom) > 1 || Math.abs(now.right - rowMenu.at.right) > 1) closeRowMenu(false);
 }, true);
 window.addEventListener("resize", () => closeRowMenu(false));
@@ -1084,7 +1174,7 @@ $("swAdd").onclick = () => {
   touch();
   renderSwitches();
   const n = res.rows.length;
-  message("Added " + n + " switch" + (n === 1 ? "" : "es") + ". Empty cells follow Device details on Build a card.");
+  message("Added " + n + " switch" + (n === 1 ? "" : "es") + ". Check per-switch fields. Other blanks use Device details on Build.");
 };
 $("swCount").addEventListener("keydown", (e) => {
   if (e.key === "Enter") {
@@ -1133,46 +1223,12 @@ function watchScrollHints(root) {
   }
 }
 watchScrollHints();
-$("swExport").onclick = () => {
-  const r = current();
-  const rows = r.switches || [];
-  if (!rows.length) {
-    message("No switches to export yet.");
-    return;
-  }
-  const csv = switchRowsToCsv(r, rows);
-  if (!csv.text) {
-    message("This recipe has no per-switch fields to put in a CSV.");
-    return;
-  }
-  downloadCsv(csv.text, "switchcard-switches-" + csvFileStem(r) + ".csv");
-  // The file keeps the values exactly (a round trip reproduces the list), so a value that a
-  // spreadsheet would run as a formula is pointed out rather than altered.
-  const back = parseCsv(csv.text);
-  const risky = [];
-  back.rows.forEach((cells, i) => cells.forEach((c, j) => {
-    if (/^[=+\-@]/.test(c)) risky.push("row " + (i + 1) + " " + (back.rawHeader[j] || back.header[j]));
-  }));
-  message("Exported " + rows.length + " switch" + (rows.length === 1 ? "" : "es") + " as CSV (" + csv.columns.length +
-    " columns; empty cells follow Device details)." +
-    (risky.length
-      ? " Note: " + risky.length + (risky.length === 1 ? " cell starts" : " cells start") + " with =, +, - or @ (" + listFew(risky, 3) +
-        "); a spreadsheet such as Excel may run it as a formula. Open the file as text, or check those cells."
-      : ""));
-};
-$("swTemplate").onclick = () => {
-  const r = current();
-  normalizePorts(r);
-  const t = fleetCsvTemplate(r, $("swTemplateMode").value);
-  if (!t.text) {
-    message("This recipe has no per-switch fields or ports to put in a CSV.");
-    return;
-  }
-  // The mode is in the name, so the three kinds of template never overwrite each other.
-  const suffix = { description: "-port-descriptions", all: "-all-port-settings", none: "-fields-only" }[$("swTemplateMode").value] || "";
-  downloadCsv(t.text, "switchcard-fleet-template-" + csvFileStem(r) + suffix + ".csv");
-  message("CSV template downloaded (" + t.columns.length + " columns, row 1 is the switch on Build a card). Fill one row per switch, then Import CSV.");
-};
+$("swExport").onclick = () => csvExportList("editing");
+$("swSnapshot").onclick = () => csvExportList("snapshot");
+$("swSchedule").onclick = () => openImportDialog(true);
+$("swPaste").onclick = () => openPasteDialog();
+$("swTemplate").onclick = () => csvDownloadTemplate(false);
+$("swTemplatePreview").onclick = () => csvDownloadTemplate(true);
 $("swRemoveAll").onclick = async () => {
   const r = current();
   const n = (r.switches || []).length;

@@ -1,8 +1,8 @@
 # SwitchCard
 
-`v0.8.0` · offline · single HTML file · CSP `connect-src 'none'` · MIT · [online demo](https://cokeandrice.github.io/SwitchCard/)
+`v0.9.0` · [Download SwitchCard.html](https://github.com/cokeandrice/SwitchCard/releases/latest/download/SwitchCard.html) · [Try the demo](https://cokeandrice.github.io/SwitchCard/) · offline · single HTML file · CSP `connect-src 'none'` · MIT
 
-**SwitchCard** builds SD-card media for Cisco Industrial Ethernet switches (IE3100, IE3x00, IE9300) in environments that use an **on-switch EEM script** to apply a root `editcontent.txt`. Load a firmware baseline folder once, keep configuration **recipes** (templates + port roles), fill in one switch's details and export a ZIP. Extract its contents to the card root and the card is ready.
+**SwitchCard** prepares SD-card media for factory-new or reset-to-default Cisco Industrial Ethernet switches (IE3100, IE3x00 and IE9300 families). It supports a workflow in which a tested on-switch EEM applet reads `editcontent.txt` from the root of the card. Supply your own compatible sync export and recipe. Verify each card on an isolated spare before deployment. This workflow assumes a blank target and has no procedure for overwriting a configured switch.
 
 **Not affiliated with, endorsed by or supported by Cisco.** Not a Cisco product. It does not replace Cisco Swap Drive (`sync sdflash:`) or any platform feature. See [Trademarks and legal](#trademarks-and-legal).
 
@@ -29,16 +29,17 @@
 
 ## Quick start
 
-To use SwitchCard you need only `SwitchCard.html` from the [latest release](https://github.com/cokeandrice/SwitchCard/releases/latest). It runs in the browser and writes nothing to disk except the files you download; everything else in this repository is documentation and maintainer tooling.
+Download [**SwitchCard.html**](https://github.com/cokeandrice/SwitchCard/releases/latest/download/SwitchCard.html) and open it in Edge or Chrome. All code and styles are inside that file. You can work offline. No installation or repository checkout is needed.
 
-1. Open `SwitchCard.html` locally in Edge or Chrome.
-2. Explore an **EXAMPLE ONLY** recipe (card export is blocked for examples). Four are built in, including one switch managed through a loopback.
-3. **Manage recipes & baseline** → select the sync-export folder → duplicate a recipe → paste a tested config as the template, with `{{HOSTNAME}}`, `{{MGMT_IP}}`, `{{MGMT_MASK}}`, `{{GATEWAY}}`, `{{MGMT_INTERFACE}}`, `{{MGMT_SOURCES}}`, `{{VLANS}}`, `{{PORTS}}` and so on where values change → choose **SVI** or **Loopback** as the management interface → **Apply recipe changes**.
-4. **Build a card**: fill device details and port roles → review the preview → **Export SD-card ZIP** → tick the review box in the export dialog → **Download ZIP**.
-5. Many switches of one recipe: add them in **Switches** (counted up or from a CSV) and export them in **Cards**.
-6. Use a wiped or fresh card and extract the ZIP **contents** to the card **root** (not the ZIP file, not a nested folder).
+**Upgrading from v0.8 or earlier?** Open a copy of your project and save it under a new name. SwitchCard v0.9 reads project versions 1–6 and writes version 6. Keep your original for older releases.
 
-Before production use, run the spare-switch checklist (C1–C9) in [docs/EEM-CONTRACT.md](docs/EEM-CONTRACT.md) on your own image.
+1. Explore an example with **Add sample fleet**. Try editing a row, then inspect the resulting configuration. Examples cannot export switch configurations or cards.
+2. Under **Manage recipes & baseline**, select the folder containing the files meant for the card root. Compare the inventory with your known-good source. Check model, software and interface names against the target.
+3. Duplicate a recipe and customize the template, management sources, roles and fields. Use only validated lab input. Apply the changes and resolve the checks before attempting export.
+4. Use **Build a card** for one device or **Switches** for a grid. Use **Cards** to request ZIPs, retry missing downloads and compare saved files. A browser download request alone does not confirm a file was saved.
+5. Extract the ZIP contents to the root of a fresh, compatible SD card. In **Cards → Check downloaded files**, select the intended target and check the root folder. Keep the original sync export untouched.
+
+Follow the [spare-switch checklist](docs/EEM-CONTRACT.md) and the [rollout checklist](docs/ROLLOUT-CHECKLIST.md) before production use.
 
 ## Management interface: SVI or Loopback
 
@@ -53,34 +54,31 @@ Each recipe decides what `{{MGMT_INTERFACE}}` means:
 
 ## Switches, cards, policies and history
 
-- **Team policy rules** turn a hint into a gate: `require transport input ssh` or `forbid snmp-server community` lines block export until the generated text complies.
-- **Switches** keeps the switches of a recipe in a grid saved with the project: empty cells inherit Device details, **Add switches** adds rows with the hostname number and the management IP counted up, and the CSV **Import** / **Export** buttons move the list to and from a spreadsheet. Port columns such as `Gi1/3 description` (or the per-switch **Ports** dialog) give each switch its own port descriptions, roles, VLANs or routed addresses, and **Download template** writes the exact header a recipe needs.
-- **Cards** shows each switch's export state (not exported, up to date, changed since) and exports one card ZIP, all card ZIPs, only the changed and new ones, or one text-only ZIP, with the same checks as a single card plus a manifest of every SHA-256.
-- **Clickable checks:** click an error or review note to jump to the field, port, template line or policy it is about. Every question is an in-page dialog.
-- **Port CSV and bulk role:** fill or change the whole port table from a spreadsheet, or set one role on every checked port.
-- **Changes since the last export** shows a line diff when a switch is rebuilt, from the text remembered per hostname.
-- **Baseline fingerprints** record what was loaded, warn when a different folder is loaded under the same label, and refuse an altered team package.
-- **Fill from show ip interface brief** turns the switch's own port list into the recipe's interface list; **Transliterate to ASCII** fixes umlauts and typographic characters that block export; a **light theme** is one click away.
+- **Build** shows how many switches inherit shared values. Preview changes in **Edit shared defaults**. Use **New switch → Start one-off** to keep a separate device out of the fleet.
+- **Switches** supports counted rows, duplication, role-specific columns, CSV templates, spreadsheet ranges and a port schedule keyed by hostname and interface. Search or follow **Next issue** to the cause of a failed check.
+- **Manage** includes typed custom fields, a wide recipe editor, a scratch area for a known-good configuration and a policy preview across recipes. Apply changes deliberately. Pending recipe or policy edits can block exports.
+- **Cards** distinguishes configuration changes, ZIP requests, file checks and equipment observations. Filters change the view. Review the actual batch before downloading.
+- **Port settings** support reviewed bulk changes, reusable profiles and independent access, native and allowed VLAN settings. Verify every port against the target inventory.
 
-Details for each are in [docs/USER-GUIDE.md](docs/USER-GUIDE.md); the exact gates in [docs/SAFETY-EXPORT.md](docs/SAFETY-EXPORT.md).
+See the [user guide](docs/USER-GUIDE.md) for the workflows and [export safeguards](docs/SAFETY-EXPORT.md) for their limits.
 
 ## Built-in safeguards
 
 - The preview text **is** the `editcontent.txt` in the ZIP (same bytes, CRLF). The export dialog shows its SHA-256 so the extracted file can be checked, and its download button stays disabled until you tick the review box.
 - The whole generated file must be plain printable ASCII; anything else (hidden characters, em dashes, umlauts) blocks export and names the line and column.
-- Export is blocked while there are input errors, while a team policy rule fails, while the recipe is an example, without a matching baseline, or while the recipe editor has unapplied changes.
+- Card exports require eligible configurations and a matching baseline. Text-only exports need no firmware. Check the reason shown for each unavailable action.
 - Basic sanity checks: IPv4 shape, subnet/gateway fit, overlapping subnets, VLAN ranges, reserved VLANs, duplicate addresses, role lines with a missing port value, loopback number range, and loopback-mode review notes for routing and gateway reachability.
 - It does **not** check Cisco command syntax, topology, licensing or EEM behavior.
 
 ## Saving work
 
-- **Save project**: recipes, values, switch lists, team hints and policy rules, the baseline fingerprint and export history (no firmware) as a JSON file (schema v5). Files from v0.5.x and v0.6.0 (schema v3 and v4) open unchanged; releases before v0.7.0 cannot open v5 files, and v0.7.3 opens v0.8.0 files and keeps the switch list.
-- **Save team package**: recipes plus one baseline, for private sharing within a team.
-- **Browser autosave**: a convenience copy in this browser only, with up to three backups. Firmware is never autosaved.
+- **Save project** writes version 6 JSON without firmware. SwitchCard opens versions 1–6. Save under a new name and keep your original file for older versions.
+- **Save team package** includes project data and a baseline for private use. Equipment observations are opt-in. Treat projects, backups and packages as sensitive plaintext even when a field is masked.
+- **Browser autosave** is a convenience copy in this browser. It excludes firmware. **Session only** pauses workspace autosaving in this tab. Save a project before switching copies or clearing browser data.
 
 ## Try it, verify it
 
-- **Demo:** [cokeandrice.github.io/SwitchCard](https://cokeandrice.github.io/SwitchCard/) serves the same single file from GitHub Pages. Explore the examples there; for real work download the file and open it locally.
+- **Demo** runs the [published build](https://cokeandrice.github.io/SwitchCard/). Use fictional data there. Open the downloaded file for real configurations.
 - **Verify a download:** every [release](https://github.com/cokeandrice/SwitchCard/releases) lists the SHA-256 of `SwitchCard.html`. On Windows run `certutil -hashfile SwitchCard.html SHA256`, on Linux or macOS `sha256sum SwitchCard.html`, and compare.
 - **Build from source:** `python build.py` assembles the file from `src/`; CI fails if the committed file drifts. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 

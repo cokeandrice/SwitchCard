@@ -38,19 +38,19 @@ The **Advanced output options** (provenance comments and `default interface`) ar
 
 ## 4. Spare-switch test (required)
 
-1. Fill the device fields with test values (for example `EXAMPLE-SPARE1`, `192.0.2.0/24`).
+1. Prepare an isolated, factory-new or reset-to-default spare. Use lab values such as `LAB-SPARE1` and `192.0.2.10` with the appropriate subnet mask. Keep the original baseline and working SD card untouched.
 2. Select the baseline that matches the spare's model and image.
 3. Resolve every error shown with the preview; read every warning.
 4. Click Export SD-card ZIP. In the export dialog, check the bound values, the line and byte counts and whether the advanced options are on. Note the SHA-256 of `editcontent.txt`.
-5. Prepare the card as your EEM workflow requires and apply it to the **spare** with the console connected.
-6. Complete §5, §6 and the relevant items of checklist C1–C9 before any production use.
+5. Extract the contents onto a fresh SD card. In **Cards → Check downloaded files**, select the intended switch and **Check folder** at the card root. Complete section 5 before inserting the card.
+6. Test with console access. Complete section 6 and the relevant items of C1–C9. Verify a late configuration item as well as identity and addressing. Inspect running and startup configurations separately and check the next boot before recording a successful outcome. Use **Record external test** only for observations you actually made.
 
 ## 5. Check that the card matches the preview
 
 1. Extract `editcontent.txt` from the ZIP.
 2. Compute its hash, for example `certutil -hashfile editcontent.txt SHA256` or `Get-FileHash editcontent.txt -Algorithm SHA256` in PowerShell. It must match the SHA-256 in the export dialog, and the byte count must match the preview.
 3. If the provenance footer is enabled, its `sha256=` value covers every byte before the `! SWITCHCARD-END` line.
-4. Spot-check `hostname`, the management SVI address, the default gateway or route, the uplink interface names and the AAA / VTY / SSH lines.
+4. Spot-check the hostname, management SVI or loopback, default gateway or route, management sources, uplink interfaces, native and allowed VLANs, a late port description and the AAA / VTY / SSH lines.
 5. If anything differs, discard the card and fix the recipe; do not correct it on the switch.
 
 ## 6. Check management reachability

@@ -10,8 +10,8 @@ function renderAll() {
   renderPreview();
 }
 // Device details label for a placeholder (also the Switches grid's column headings).
-function fieldLabel(key) {
-  return (
+function fieldLabel(key, r = current()) {
+  return r?.fieldSpecs?.[key]?.title || (
     {
       HOSTNAME: "Hostname",
       MGMT_IP: "Management IP",
@@ -39,13 +39,16 @@ function renderFields() {
     info +=
       " · Unmatched ports preserved: " +
       portReport.orphans.map((o) => o.name).join(", ");
-  if (usesMgmtInterface(r))
+  const managed = usesMgmtInterface(r);
+  if (managed)
     info +=
       " · Management interface: " +
       (mgmtInterfaceMode(r) === "loopback" ? "Loopback (number below)" : "SVI (management VLAN below)");
   $("recipeInfo").textContent = info;
+  workarea.describeRecipe(r, managed);
   $("fields").replaceChildren();
-  for (const key of deviceKeys(r)) {
+  // Same keys as the template, in the grid's identity-first order. Generation keeps template order.
+  for (const key of fleetColumns(r)) {
     const wrap = document.createElement("div");
     wrap.className = "field";
     const l = document.createElement("label");
@@ -55,8 +58,11 @@ function renderFields() {
     input.id = l.htmlFor;
     input.value = r.values[key] || "";
     input.autocomplete = "off";
+    input.addEventListener("focus", () => { input.dataset.beforeEdit = r.values[key] || ""; });
     input.addEventListener("input", () => {
+      const before = input.dataset.beforeEdit ?? r.values[key] ?? "";
       r.values[key] = cleanInput(input, key, /(?:^|_)(?:IP|MASK|VLAN|LOOPBACK)$|^GATEWAY$/.test(key));
+      rememberValueEdit(r, key, before);
       touch();
       renderPreview();
     });
@@ -66,13 +72,16 @@ function renderFields() {
       if (t !== input.value) {
         input.value = t;
         r.values[key] = t;
+        rememberValueEdit(r, key, input.dataset.beforeEdit ?? "");
         touch();
         renderPreview();
       }
     });
     wrap.append(l, input);
+    applyFieldHint(wrap, input, r, key);
     $("fields").append(wrap);
   }
+  renderBuildScope();
   // Show the port table whenever ports feed the output ({{PORTS}} or
   // {{VLANS}}), so port VLAN errors are always fixable in the UI.
   const tkeysR = keys(r.template);
@@ -86,12 +95,18 @@ function renderFields() {
   const bulk = $("bulkPorts");
   if (bulk) bulk.hidden = !hasPorts;
   if ($("portCsvPanel")) $("portCsvPanel").hidden = !hasPorts;
+  const selectedPorts = portTools.beforeRender(r);
   $("ports").replaceChildren();
   if ($("portsHead")) $("portsHead").replaceChildren();
   if (!hasPorts) return;
-  const showRouted = r.ports.some((p) => p.role === "routed");
+  // A customized role can require a cell that the stock version never uses.
+  const roleKeys = new Map(ROLE_NAMES.map((role) => [role, keys(r.roles[role])]));
+  const needs = (p, key) => tkeysR.includes("PORTS") && roleKeys.get(p.role)?.includes(key);
+  const showIp = (p) => p.role === "routed" || needs(p, "PORT_IP");
+  const showMask = (p) => p.role === "routed" || needs(p, "PORT_MASK");
+  const showRouted = r.ports.some((p) => showIp(p) || showMask(p));
   const head = document.createElement("tr");
-  const heads = ["", "Interface", "Role", "VLAN(s)"];
+  const heads = ["", "Interface", "Role", tkeysR.includes("VLANS") ? "Access / create" : "VLAN input"];
   if (showRouted) heads.push("IP", "Mask");
   heads.push("Description");
   for (const [i, label] of heads.entries()) {
@@ -99,7 +114,8 @@ function renderFields() {
     th.textContent = label;
     if (i === 0) {
       th.className = "check";
-      th.textContent = "";
+      th.scope = "col";
+      th.append(el("span", { className: "visually-hidden" }, "Select port"));
     }
     head.append(th);
   }
@@ -116,7 +132,7 @@ function renderFields() {
     tdCheck.append(cb);
     tr.append(tdCheck);
     const name = document.createElement("td");
-    name.textContent = p.name;
+    name.append(p.name, portTools.uplinkControl(p));
     tr.append(name);
     const roleTd = document.createElement("td");
     const roleEl = document.createElement("select");
@@ -125,11 +141,7 @@ function renderFields() {
     roleEl.append(...ROLE_NAMES.map((v) => option(v, v[0].toUpperCase() + v.slice(1))));
     roleEl.value = p.role;
     roleEl.addEventListener("change", () => {
-      p.role = roleEl.value;
-      if (p.role !== "routed") {
-        p.ip = "";
-        p.mask = "";
-      }
+      portTools.setRole(p, roleEl.value);
       touch();
       renderFields();
       renderPreview();
@@ -144,9 +156,11 @@ function renderFields() {
     vlanEl.setAttribute("aria-label", p.name + " vlan");
     portCell(vlanEl, p.name, "vlan");
     vlanEl.value = p.vlan;
-    vlanEl.disabled = p.role === "unused" || p.role === "routed";
+    vlanEl.disabled = (p.role === "unused" || p.role === "routed") && !needs(p, "VLAN");
     if (p.role === "trunk") {
-      vlanEl.placeholder = "Optional VLANs to create";
+      const custom = tkeysR.includes("PORTS") && keys(r.roles.trunk).includes("VLAN");
+      vlanEl.placeholder = custom ? "Role input" : tkeysR.includes("VLANS") ? "Create VLANs" : "No VLAN block";
+      vlanEl.setAttribute("aria-label", p.name + (custom ? " custom Trunk VLAN input" : " VLANs to create"));
     } else if (p.role === "access") {
       vlanEl.placeholder = "Access VLAN";
     } else {
@@ -162,13 +176,15 @@ function renderFields() {
       if (trimOnCommit(vlanEl) !== null) p.vlan = vlanEl.value;
     });
     vlanTd.append(vlanEl);
+    if (p.role === "trunk") vlanTd.append(portTools.trunkControl(r, p));
     tr.append(vlanTd);
     if (showRouted) {
-      if (p.role === "routed") {
+      if (showIp(p) || showMask(p)) {
         const ipTd = document.createElement("td");
         ipTd.className = "routed-only";
         const ipEl = document.createElement("input");
         ipEl.placeholder = "IP";
+        ipEl.disabled = !showIp(p);
         ipEl.value = p.ip || "";
         ipEl.setAttribute("aria-label", p.name + " IP");
         portCell(ipEl, p.name, "ip");
@@ -187,6 +203,7 @@ function renderFields() {
         maskTd.className = "routed-only";
         const maskEl = document.createElement("input");
         maskEl.placeholder = "Mask";
+        maskEl.disabled = !showMask(p);
         maskEl.value = p.mask || "";
         maskEl.setAttribute("aria-label", p.name + " mask");
         portCell(maskEl, p.name, "mask");
@@ -225,15 +242,7 @@ function renderFields() {
     tr.append(descTd);
     $("ports").append(tr);
   }
-  const selAll = $("selectAllPorts");
-  if (selAll) {
-    selAll.checked = false;
-    selAll.onchange = () => {
-      document.querySelectorAll("#ports input.portPick").forEach((c) => {
-        c.checked = selAll.checked;
-      });
-    };
-  }
+  portTools.render(r, selectedPorts);
 }
 // Marks a port table control with its port and attribute (the targets of clickable checks).
 function portCell(input, name, attr) {
@@ -260,6 +269,7 @@ function renderBaseline() {
       : "No baseline loaded. Explore the examples, then import a complete sync export in Manage recipes & baseline.";
   $("baselineInfo").textContent = description;
   $("baseDetails").textContent = description;
+  renderBaselineHealth();
   $("fileList").textContent = baseline
     ? baseline.files.map((f) => f.path + "  (" + size(f.blob.size) + ")").join("\n")
     : "No files loaded.";

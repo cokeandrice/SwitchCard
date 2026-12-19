@@ -34,24 +34,18 @@ $("teamHintsEditor").addEventListener("input", () => {
   renderPreview();
   scheduleAutosave();
 });
-// Team policy rules: same editing model as hints, but they gate export (see policyViolations).
-function applyTeamPoliciesFromEditor(announce) {
-  const bp = boundedPolicies($("teamPoliciesEditor").value);
-  teamPolicies = bp.rules;
-  const bad = teamPolicies.map(parsePolicyLine).filter((p) => p && p.error).map((p) => p.error);
-  if (announce) {
-    $("teamPoliciesEditor").value = teamPolicies.join("\n");
-    message(
-      (teamPolicies.length ? "Team policy rules applied (" + teamPolicies.length + ")." : "Team policy rules cleared.") +
-        (bad.length ? " " + bad.length + " rule(s) cannot be evaluated and block export until fixed: " + bad[0] : "") +
-        (bp.trimmed ? " Some rules were shortened or dropped (max " + CONFIG.MAX_TEAM_POLICIES + " lines, " + CONFIG.MAX_TEAM_POLICY_CHARS + " characters each)." : ""),
-    );
-  }
-  touch();
+// Policy edits are reviewed separately from recipe changes.
+$("applyTeamPolicies").onclick = applyPolicy;
+$("teamPoliciesEditor").addEventListener("input", stagePolicy);
+$("previewPolicies").onclick = previewTeamPolicies;
+$("discardPolicies").onclick = () => {
+  policyDraft = null;
+  loadPolicyEditor();
+  touchAndAutosaveNow();
   renderPreview();
-}
-$("applyTeamPolicies").onclick = () => applyTeamPoliciesFromEditor(true);
-$("teamPoliciesEditor").addEventListener("input", () => applyTeamPoliciesFromEditor(false));
+  updateRail();
+  message("Restored the applied policy.");
+};
 // Editor text areas grow with their content (the CSS min/max heights bound them; the resize
 // handle still works between keystrokes). Hidden areas are left alone and sized when shown.
 const GROWING_TEXTAREAS = ["template", "interfaces", "teamHintsEditor", "teamPoliciesEditor", "mgmtSources"];
@@ -78,6 +72,7 @@ function insertAtCaret(ta, text) {
   ta.focus({ preventScroll: true });
   ta.setRangeText(text, start, end, "end");
   ta.dispatchEvent(new Event("input", { bubbles: true }));
+  workarea.revealEditor(ta, true);
 }
 (() => {
   const box = $("templateChips");
@@ -365,6 +360,8 @@ $("useIfaceBrief").onclick = () => {
     return;
   }
   $("interfaces").value = parsed.names.join("\n");
+  $("interfaces").dataset.portSource = "paste";
+  if ($("skuPreset").value) $("interfaces").dataset.portReference = $("skuPreset").value;
   $("skuPreset").value = "";
   updateDeleteSkuPresetButton();
   editorPending = true;
@@ -386,95 +383,16 @@ function downloadCsv(text, name) {
   download(new Blob(["\uFEFF" + text.replace(/\n/g, "\r\n")], { type: "text/csv;charset=utf-8" }), name);
 }
 $("newSwitch").onclick = () => newSwitch();
-$("applyBulkVlan").onclick = () => {
-  const r = current();
-  // Bulk VLAN is an explicit action with its own message; it refuses (never stores) bad input
-  const vlan = ($("bulkVlan").value || "").trim();
-  if (hasVlanControlChars(vlan) || findInvisibleChar(vlan)) {
-    message("VLAN must be on one line (no line breaks or tabs).");
-    return;
-  }
-  if (!vlan) {
-    message("Enter a VLAN or VLAN list first.");
-    return;
-  }
-  const picks = [...document.querySelectorAll("#ports input.portPick:checked")].map(
-    (c) => c.dataset.port,
-  );
-  if (!picks.length) {
-    message("Check one or more Access/Trunk ports first.");
-    return;
-  }
-  let n = 0,
-    skipped = 0;
-  for (const p of r.ports) {
-    if (!picks.includes(p.name)) continue;
-    if (p.role === "access" || p.role === "trunk") {
-      p.vlan = vlan;
-      n++;
-    } else skipped++;
-  }
-  touch();
-  renderFields();
-  renderPreview();
-  recheckPorts(picks);
-  message(
-    n
-      ? "Updated VLAN on " +
-          n +
-          " port" +
-          (n === 1 ? "" : "s") +
-          (skipped ? "; skipped " + skipped + " Unused/Routed" : "") +
-          "."
-      : "No Access/Trunk ports were checked.",
-  );
-};
-// Checked ports survive a re-render, so role and VLAN can be applied to the same selection.
+$("applyBulkVlan").onclick = () => portTools.bulk("vlan");
+$("applyBulkRole").onclick = () => portTools.bulk("role");
+// Keep the table, strip and master checkbox in sync after a render.
 function recheckPorts(names) {
-  document.querySelectorAll("#ports input.portPick").forEach((c) => {
-    c.checked = names.includes(c.dataset.port);
-  });
+  portTools.select(names);
 }
-$("applyBulkRole").onclick = () => {
-  const r = current();
-  const role = $("bulkRole").value;
-  if (!ROLE_NAMES.includes(role)) {
-    message("Choose a role first.");
-    return;
-  }
-  const picks = [...document.querySelectorAll("#ports input.portPick:checked")].map((c) => c.dataset.port);
-  if (!picks.length) {
-    message("Check one or more ports first.");
-    return;
-  }
-  let n = 0;
-  for (const p of r.ports) {
-    if (!picks.includes(p.name) || p.role === role) continue;
-    p.role = role;
-    if (role !== "routed") {
-      p.ip = "";
-      p.mask = "";
-    }
-    n++;
-  }
-  touch();
-  renderFields();
-  renderPreview();
-  recheckPorts(picks);
-  const label = role[0].toUpperCase() + role.slice(1);
-  message(
-    n
-      ? "Set " + n + " port" + (n === 1 ? "" : "s") + " to " + label + "." +
-          (role === "access" ? " Give them an Access VLAN; Apply VLAN to checked works on the same selection." : "") +
-          (role === "routed" ? " Fill in the IP and mask of each." : "")
-      : "The checked ports are already " + label + ".",
-  );
-};
 // Port CSV on the page: copy the table out, load a file, apply all rows or none.
 $("portCsvFromTable").onclick = async () => {
   const r = current();
-  normalizePorts(r);
-  const text = portTableCsv(r);
+  const text = portTableCsv(csvRecipeCopy(r));
   const existing = $("portCsv").value.trim();
   if (
     existing &&
@@ -484,39 +402,12 @@ $("portCsvFromTable").onclick = async () => {
     message("Kept the port CSV text.");
     return;
   }
-  $("portCsv").value = text;
+  csvBuildSource.set(text, "Shared table");
   message("Port table copied into the CSV box. Edit it here or in a spreadsheet, then Apply to ports.");
 };
-$("portCsvInput").onchange = () =>
-  run(async () => {
-    const f = $("portCsvInput").files[0];
-    if (!f) return;
-    try {
-      if (f.size > 1024 * 1024) throw Error("CSV file is too large (max 1 MiB).");
-      $("portCsv").value = await f.text();
-      message("CSV loaded (" + f.name + "). Click Apply to ports.");
-    } finally {
-      $("portCsvInput").value = "";
-    }
-  });
+// One revision-checked CSV reader. The port review validates changes across the fleet.
 $("applyPortCsv").onclick = () => {
-  const r = current();
-  normalizePorts(r);
-  const res = applyPortCsv(r, $("portCsv").value);
-  if (res.errors.length) {
-    message("Port CSV not applied, nothing changed: " + res.errors.slice(0, 3).join(" ") + (res.errors.length > 3 ? " (+" + (res.errors.length - 3) + " more)" : ""));
-    return;
-  }
-  r.ports = res.ports;
-  touch();
-  renderFields();
-  renderPreview();
-  const parts = PORT_ATTRS.filter((k) => res.changed[k]).map((k) => res.changed[k] + " " + (k === "ip" || k === "mask" ? k.toUpperCase() : k) + (res.changed[k] === 1 ? "" : "s"));
-  message(
-    "Port CSV applied: " + res.rows + " row" + (res.rows === 1 ? "" : "s") + ", " +
-      (res.portsChanged ? res.portsChanged + " port" + (res.portsChanged === 1 ? "" : "s") + " changed (" + parts.join(", ") + ")." : "no changes.") +
-      (res.ignored.length ? " Ignored columns: " + res.ignored.join(", ") + "." : "") + " Review the preview before export.",
-  );
+  if (csvBuildReady(current())) return portTools.csv($("portCsv").value);
 };
 
 $("dismissOnboarding").onclick = () => {
@@ -535,6 +426,7 @@ $("skuPreset").onchange = () => {
   updateDeleteSkuPresetButton();
   const names = resolveSkuPreset(key);
   if (!key || !names) return;
+  $("interfaces").dataset.portSource = "preset";
   $("interfaces").value = names.join("\n");
   editorPending = true;
   touch();
@@ -545,7 +437,8 @@ $("skuPreset").onchange = () => {
   );
 };
 $("saveSkuPreset").onclick = () => {
-  const name = ($("customSkuName").value || "").trim();
+  const name = sanitizeSingleLine($("customSkuName").value || "").text.trim();
+  $("customSkuName").value = name;
   const names = lines($("interfaces").value);
   if (!name) {
     message("Enter a name for the SKU preset.");
@@ -578,6 +471,10 @@ $("saveSkuPreset").onclick = () => {
   setCustomSkuPresets(next);
   $("customSkuName").value = "";
   $("skuPreset").value = "custom:" + name;
+  $("interfaces").dataset.portSource = "preset";
+  editorPending = true;
+  updateDiscardButton();
+  renderPreview();
   updateDeleteSkuPresetButton();
   message('Saved custom SKU preset "' + name + '". Click Apply recipe changes to keep the list on this recipe.');
 };
@@ -616,35 +513,7 @@ $("applyRecipe").onclick = async () => {
     message(e.message);
   }
 };
-$("duplicate").onclick = () => {
-  if (editorPending) {
-    message("Apply your recipe changes before duplicating.");
-    return;
-  }
-  if (recipes.length >= MAX_RECIPES) {
-    message("Cannot duplicate — recipe limit is " + MAX_RECIPES + ".");
-    return;
-  }
-  const r = structuredClone(current());
-  r.id = crypto.randomUUID();
-  r.exports = {}; // export history belongs to the original recipe
-  r.exportStates = {}; // and so do the export states
-  if (Array.isArray(r.switches)) r.switches = copySwitchRows(r.switches); // same switches, new ids
-  r.name = (r.name.length + 7 > CONFIG.MAX_RECIPE_NAME_CHARS
-    ? r.name.slice(0, CONFIG.MAX_RECIPE_NAME_CHARS - 7)
-    : r.name) + " - copy";
-  // The copy keeps the example flag; clearing it is a deliberate step after a spare test.
-  recipes.push(r);
-  active = r.id;
-  touch();
-  renderAll();
-  loadEditor();
-  message(
-    r.example
-      ? "Duplicated (still marked Example — card ZIP blocked until you uncheck Example and Apply)."
-      : "Duplicated as a custom recipe (export allowed once baseline + review are ready).",
-  );
-};
+$("duplicate").onclick = () => duplicateRecipe();
 $("deleteRecipe").onclick = async () => {
   if (editorPending) {
     message("Apply or discard your recipe changes before deleting.");
@@ -746,43 +615,58 @@ function switchcardStorageKeys() {
   }
   return out.sort();
 }
-function clearAllSwitchcardStorage() {
-  const ks = switchcardStorageKeys();
-  for (const k of ks) localStorage.removeItem(k);
+function switchcardStorageSnapshot() {
+  return new Map(switchcardStorageKeys().map((k) => [k, localStorage.getItem(k)]));
+}
+function clearAllSwitchcardStorage(snapshot) {
+  const latest = switchcardStorageSnapshot();
+  if (latest.size !== snapshot.size || [...snapshot].some(([k, v]) => latest.get(k) !== v))
+    throw Error("Browser data changed while the question was open. Nothing was cleared. Review the new copies first.");
+  for (const k of snapshot.keys()) localStorage.removeItem(k);
   localStorage.setItem(CONFIG.LEGACY_AUTOSAVE_READ_KEY, "1");
-  return ks;
 }
 $("clearAutosave").onclick = async () => {
-  let ks = [];
+  // Include our pending edit in the count and compare the exact bytes of every
+  // key, including settings and legacy storage, after the user answers.
+  if (autosaveTimer && !autosavePaused) autosave();
+  if (!browserCopyUnchanged()) return message("Browser data could not be verified. Save a separate copy and reload before clearing.");
+  let snapshot, nb, unreadable = false;
   try {
-    ks = switchcardStorageKeys();
-  } catch (e) {}
-  const nb = listAutosaveBackups().length;
-  if (
-    !(await confirmDialog(
-      "Clear browser data?",
-      "Clear ALL SwitchCard data stored in this browser?\n\n" +
-        "Removes " + ks.length + " item(s): current and older autosaves, " + nb + " autosave backup(s), custom SKU presets, theme and tips/pin settings." +
-        (nb ? "\n\nTip: Cancel and use Download autosave backup first if you may need a backup." : "") +
-        "\n\nIn-memory work stays until you reload.",
-      { ok: "Clear", danger: true },
-    ))
-  ) {
-    message("Clear cancelled; nothing was removed.");
-    return;
+    snapshot = switchcardStorageSnapshot();
+    const read = (key) => snapshot.get(key) ?? null;
+    nb = legacyBackupEntries(read).length;
+    // Count exactly the recoverable copies offered by the selector, including
+    // any unflushed edit carried in an interrupted restore journal.
+    try { nb += loadAutosaveBackups(false, read).length; }
+    catch { unreadable = true; }
+  } catch {
+    return message("Cannot read all SwitchCard storage. Nothing was cleared.");
   }
-  clearTimeout(autosaveTimer);
-  autosaveTimer = null;
+  if (!await confirmDialog(
+    "Clear browser data?",
+    "Clear ALL SwitchCard data stored in this browser?\n\n" +
+      "Removes " + snapshot.size + " item(s): current and older autosaves, " + nb + " autosave backup(s) including legacy copies, custom SKU presets, theme and tips/pin settings." +
+      (unreadable ? " This also deletes an unreadable backup list." : "") +
+      (nb ? "\n\nCancel and use Download autosave backup first if you may need a backup." : "") +
+      "\n\nIn-memory work stays until you reload.",
+    { ok: "Clear", danger: true },
+  )) return message("Clear cancelled; nothing was removed.");
+  if (!browserCopyUnchanged()) return message("Browser data changed. Nothing was cleared. Review the new browser copy first.");
   try {
-    const removed = clearAllSwitchcardStorage();
-    autosavePaused = false; // an explicit clear re-enables autosave on the next edit
+    clearAllSwitchcardStorage(snapshot);
+    clearTimeout(autosaveTimer);
+    autosaveTimer = null;
+    if (protectBrowserWorkspace) dirty = true;
+    browserHead = presetHead = null;
+    storageGuard = "";
+    autosaveUnavailable = autosavePaused = false;
+    showStorageGuard();
     setAutosaveHint("");
     refreshBackupButtons();
-    message(
-      "Browser storage cleared: removed " + removed.length + " SwitchCard item(s) (autosaves, backups, presets, settings). In-memory recipes and baseline stay until you reload; the next edit starts a new autosave.",
-    );
+    message("Browser storage cleared. Removed " + snapshot.size + " SwitchCard item(s). In-memory work stays until reload. " +
+      (sessionOnly ? "Session only remains on." : "The next edit starts a new autosave."));
   } catch (e) {
-    setAutosaveHint("fail");
+    browserCopyUnchanged();
     message("Could not clear browser autosave: " + (e && e.message ? e.message : e));
   }
 };
@@ -791,20 +675,18 @@ $("restoreBackup").onclick = () => restoreSelectedBackup();
 $("downloadBackup").onclick = () => {
   const slot = selectedBackupSlot();
   const b = readAutosaveBackup(slot);
-  if (!b) return message("No autosave backup found.");
+  if (!backupSelectionMatches(slot, b)) return message("The backup list changed. Select the backup again.");
   download(
     new Blob([b.raw], { type: "application/json" }),
     "switchcard-autosave-backup" + (slot ? "-" + (slot + 1) : "") + ".json",
   );
   message("Autosave backup downloaded. It can be opened with Open project (the autosave wrapper is accepted).");
 };
-// Two tabs share one autosave: warn when another tab writes it.
+// Listen for a competing writer or removal. A synchronous read before each write
+// also protects a tab whose storage notification has not yet run.
 window.addEventListener("storage", (e) => {
-  if (e.key === AUTOSAVE_KEY && e.newValue)
-    message(
-      "Another SwitchCard tab just autosaved. Only one tab's work is kept in browser autosave — use Save project to keep both.",
-    );
-  if (e.key === CONFIG.AUTOSAVE_BACKUP_KEY || CONFIG.AUTOSAVE_BACKUP_KEYS.includes(e.key)) refreshBackupButtons();
+  if (e.key === AUTOSAVE_KEY || e.key === null) browserCopyUnchanged();
+  if (e.key === null || backupStorageKeys.includes(e.key)) refreshBackupButtons();
 });
 $("folderInput").onchange = () =>
   run(async () => {
@@ -817,6 +699,7 @@ $("folderInput").onchange = () =>
     $("baseVersion").value = version;
     if (!version)
       throw Error("Enter a firmware / baseline label first, then select the folder again.");
+    if (version.length > 600) throw Error("Use a firmware label of up to 600 characters and choose the folder again.");
     if (!selected.length) return;
     // webkitRelativePath is "FolderName/rel/path"; slice(1) drops the outer folder name
     const files = selected.map((f) => ({
@@ -841,7 +724,7 @@ $("folderInput").onchange = () =>
         (compare
           ? compare.same
             ? " Fingerprint matches the project's recorded baseline."
-            : " WARNING: fingerprint " + compare.summary + (compare.changed.length ? "; changed: " + compare.changed.slice(0, 5).join(", ") : "") + ". Use the recorded folder, or Save project to record this one."
+            : " WARNING: fingerprint " + compare.summary + (compare.changed.length ? "; changed: " + compare.changed.slice(0, 5).join(", ") : "") + ". Use the recorded folder or choose Use as reference after comparing the inventory."
           : " Fingerprint recorded (" + fingerprint.digest.slice(0, 12) + "…); Save project keeps it.") +
         recordDiffers +
         (version !== rawVersion ? " Cleaned baseline label; updated value is shown in the editor." : "") +
@@ -867,6 +750,7 @@ $("downloadConfig").onclick = () =>
     }
     const g = generate(r);
     if (g.errors.length) return;
+    if (policyDraft !== null) throw Error(pendingRuleReason());
     const policyHits = policyViolations(g.text, teamPolicies);
     if (policyHits.length) {
       message("Team policy blocks this text: " + policyHits[0]);
@@ -884,8 +768,10 @@ $("downloadConfig").onclick = () =>
       return;
     }
     download(new Blob([g.text], { type: "text/plain;charset=utf-8" }), "editcontent.txt");
+    recordExport(r, buildTarget(r, g).host, g.text);
+    touchAndAutosaveNow();
     message(
-      "Text exported as editcontent.txt (" +
+      "Text download requested as editcontent.txt (" +
         previewSizeLabel(g.text) +
         "). A browser may append a number if that filename already exists in Downloads.",
     );
@@ -912,12 +798,13 @@ function buildCardFiles(g) {
 $("downloadCard").onclick = () =>
   run(async () => {
     const { r, g } = assertExportReady();
+    await ensureCardFingerprint();
     if (
       !(await writeDialog({
         title: "Export SD-card ZIP?",
         summary: exportConfirmSummary(r, g),
         primary: "Download ZIP",
-        warning: baselineDiffersWarning(),
+        warning: reviewWarnings().join("\n"),
       }))
     ) {
       message("SD-card ZIP export cancelled.");
@@ -933,10 +820,11 @@ $("downloadCard").onclick = () =>
         "-sdcard.zip",
     );
     // Remember this text per hostname so the next build of the same switch shows a diff.
-    recordExport(r, String((r.values && r.values.HOSTNAME) || ""), g.text);
-    touch();
+    recordExport(r, buildTarget(r, g).host, g.text);
+    rememberCard(r, buildTarget(r, g), crypto.randomUUID());
+    touchAndAutosaveNow();
     message(
-      "SD-card ZIP exported (" +
+      "SD-card ZIP requested. Check the ZIP in Cards (" +
         previewSizeLabel(g.text) +
         ", editcontent.txt SHA-256 " +
         sha256Hex(g.text).slice(0, 16) +
@@ -957,25 +845,19 @@ $("saveProject").onclick = async () => {
         return;
       }
     }
-    const payload = project();
-    const pretty = JSON.stringify(payload, null, 2);
-    if (enc.encode(pretty).length > MAX_PROJECT_BYTES)
-      throw Error(
-        "Project is too large to save (" +
-          enc.encode(pretty).length +
-          " bytes; max " +
-          MAX_PROJECT_BYTES +
-          "). Reduce recipes/templates before saving.",
-      );
+    // Use the same compact UTF-8 representation checked before accepting an import.
+    const json = assertProjectSaveSize(project());
     download(
-      new Blob([pretty], { type: "application/json" }),
-      // The local date keeps repeated saves apart in Downloads.
+      new Blob([json], { type: "application/json" }),
       "switchcard-project-" + RELEASE + "-" + formatExportAt(new Date().toISOString()).slice(0, 10) + ".json",
     );
-    dirty = false;
-    autosave();
+    if (autosave()) dirty = false;
+    if (baseline) {
+      lastProjectCopy = baseline.fingerprint && baseline.fingerprint.digest || "";
+      renderBaselineHealth();
+    }
     message(
-      "Project JSON downloaded. Reload the firmware folder next session (or use a team package to bundle baseline files)." +
+      "Project JSON download requested. Check Downloads before closing. Reload the firmware folder next session." +
         (baseline && baseline.fingerprint ? " The loaded baseline's fingerprint is recorded, so a different folder is flagged next time." : ""),
     );
   } catch (e) {
@@ -1023,17 +905,17 @@ $("savePackage").onclick = () =>
     if (editorPending)
       throw Error("Apply recipe changes or Discard unapplied draft first.");
     if (!baseline) throw Error("Load a baseline first.");
+    if (policyDraft !== null) throw Error(pendingRuleReason());
     assertBaselineComplete(baseline.files, "Team package baseline");
-    const manifestJson = assertProjectSaveSize(project());
+    const manifestJson = assertProjectSaveSize(teamProjectPayload());
     const files = [
       { path: "_switchcard.json", blob: new Blob([manifestJson]) },
       ...baseline.files.map((f) => ({ path: "baseline/" + f.path, blob: f.blob })),
     ];
     download(await zip(files), "switchcard-team-package.zip");
-    dirty = false;
-    autosave();
+    if (autosave()) dirty = false;
     message(
-      "Team package saved with all recipes, current device details and the selected baseline. Share it privately alongside SwitchCard.html; never publish packages with firmware or secrets to a public repository.",
+      "Team package download requested. Check Downloads before closing. Share it privately. Never publish packages with firmware or secrets.",
     );
   });
 $("packageInput").onchange = () =>
@@ -1056,8 +938,14 @@ $("packageInput").onchange = () =>
         if (e instanceof SyntaxError) throw Error("Project JSON is invalid.");
         throw e;
       }
+      const supplied = parsed?.baseline?.fingerprint !== undefined;
       const p = validateProject(parsed);
       if (!p.baseline) throw Error("Package baseline metadata is missing.");
+      if (!p.baseline.fingerprint && (supplied || p.version >= 5))
+        throw Error("Package fingerprint is missing, malformed or inconsistent with its inventory. Recreate the package from the original files.");
+      if (!p.baseline.fingerprint && !(await confirmDialog("Open an unverified legacy package?",
+        "This older package has no fingerprint to compare with its files. Open only if you can check the baseline independently.",
+        { ok: "Open unverified" }))) return message("Package import cancelled. Workspace kept.");
       if (files.some((f) => f.path !== "_switchcard.json" && !f.path.startsWith("baseline/")))
         throw Error("Unexpected package contents.");
       const baseFiles = files
@@ -1066,13 +954,12 @@ $("packageInput").onchange = () =>
       checkFiles(baseFiles);
       assertBaselineComplete(baseFiles, "Team package baseline");
       const fingerprint = await fingerprintFiles(baseFiles, "Checking package files");
-      if (p.baseline.fingerprint && p.baseline.fingerprint.digest !== fingerprint.digest)
+      if (p.baseline.fingerprint && !compareFingerprints(p.baseline.fingerprint, fingerprint).same)
         throw Error(
           "The package's baseline files do not match the fingerprint in its manifest (" + p.baseline.fingerprint.fileCount + " files recorded, " + fingerprint.fileCount + " found). It was altered after Save team package; rebuild it from the original workspace.",
         );
       const notes = await acceptProject(p, { ...p.baseline, files: baseFiles, fingerprint });
-      let msg =
-        "Team package opened. Baseline integrity checked (complete sync export). Select a recipe to prepare a card.";
+      let msg = "Team package opened. " + (p.baseline.fingerprint ? "Baseline file hashes match the package manifest." : "No prior fingerprint was available for comparison.") + " Check media compatibility before deployment.";
       if (notes && notes.length) msg += " Migration notes: " + notes.join(" ");
       message(msg);
     } finally {
@@ -1104,7 +991,7 @@ for (const id of [
     renderPreview(); // refresh export reasons and button states
   });
 window.addEventListener("beforeunload", (e) => {
-  if (dirty || editorPending) {
+  if (!reloadingCopy && (dirty || editorPending)) {
     e.preventDefault();
     e.returnValue = "";
   }
@@ -1113,11 +1000,11 @@ window.addEventListener("beforeunload", (e) => {
 // (synchronously, to localStorage); nothing is written while autosave is paused (boot dialog,
 // an open Ports dialog), which keeps those cases as they are.
 window.addEventListener("pagehide", () => {
-  if (autosaveTimer && !autosavePaused) {
-    clearTimeout(autosaveTimer);
-    autosaveTimer = null;
-    autosave();
-  }
+  if (restorePendingEdit && !storageGuard && !sessionOnly) {
+    // A backup question has not committed anything yet. Keep the pre-dialog edit.
+    autosavePaused = false;
+    try { autosave(); } finally { autosavePaused = true; }
+  } else if (autosaveTimer && !autosavePaused) autosave();
 });
 function restorePendingDraft(draft) {
   active = draft.recipeId;
