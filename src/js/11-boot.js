@@ -29,7 +29,10 @@ let bootDone = false;
     if (restored && restored.status === "restored") {
       applyRestoredResult(restored, "autosave");
       // One-time legacy import: write the current key now so the old key is never needed again.
-      if (restored.key !== AUTOSAVE_KEY) autosave();
+      if (restored.key !== AUTOSAVE_KEY) {
+        autosave();
+        if (browserHead) markLegacyImported();
+      }
     } else if (restored) {
       // Never silently discard: explain, keep a backup, and do not overwrite.
       message(
@@ -45,6 +48,7 @@ let bootDone = false;
       if (autosavePaused) setAutosaveHint("paused");
     }
     refreshBackupButtons();
+    showStorageGuard();
     // A boot dialog was answered (its opener was the page itself): focus starts on the first
     // control of the task, the recipe picker, or the view heading when that is not in view. A
     // restored draft starts on Apply recipe changes (pinned in view) instead.

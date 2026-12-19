@@ -12,7 +12,10 @@ SwitchCard ships as one file, `SwitchCard.html`, but it is edited as a small sou
 | `src/js/04b-dialogs.js` | Element builder `el()` and the in-page dialog kit (`showDialog`, `confirmDialog`, `infoDialog`, `writeDialog` with the review tick). No browser `confirm` / `alert` / `prompt` anywhere. |
 | `src/js/09c-switches.js` | Switch list engine, pure apart from reading the team policies: effective switch per row, row checks with a per-row cache, CSV in and out, counted-up rows, export states, switch-list validation, interface alignment. |
 | `src/js/10b-views.js` | Left rail and status chips, Switches view (grid, side panel, Import CSV and Ports dialogs), click-to-focus for checks. |
-| `src/js/10c-cards.js` | Cards view: export states, Card ZIP, bulk exports, diff dialog. |
+| `src/js/09d-card-jobs.js`, `09e-team-policy.js` | SD-card records, file comparisons and staged team rules. |
+| `src/js/10c-cards.js`, `10e-handoff.js` | Individual and batch downloads, verification and separate equipment observations. |
+| `src/js/10d-*.js` | Fleet, CSV, ports, recipe editor and responsive workspace tools. |
+| `src/js/10f-defaults.js`, `10g-field-specs.js`, `10h-session.js` | Shared defaults, typed fields and browser-copy safeguards. |
 | `src/js/11-boot.js` | Boot sequence: first render, then the awaited autosave restore dialog. Kept last so every other file has run. |
 | `build.py` | Assembles `SwitchCard.html`; `--check` fails when the committed file differs from the build. |
 | `tests/` | pytest + Playwright browser tests against the built file, plus `tests/golden/` with the expected `editcontent.txt` of every built-in example. |
@@ -43,6 +46,8 @@ SWITCHCARD_PW_CHANNEL=msedge python -m pytest -q
 
 CI leaves it unset and uses the downloaded Chromium. The tests open the built file in headless Chromium and call the page's own functions (`generate`, `validateProject`, `zip`, ...) through `page.evaluate`, so they exercise exactly the shipped code. Every fresh browser context starts without an autosave, which is why the examples generate deterministically.
 
+For a second pass on Windows, set `$env:SWITCHCARD_FONT_SIM = 'wide'` in a fresh PowerShell session before running the suite. The browser tests exercise the assembled HTML, including recovery and handoff using synthetic files. They cannot check an actual card boot.
+
 Golden files: `tests/golden/example-N.txt` hold the exact CRLF bytes each built-in example produces. When an output change is intended, regenerate them and review the diff:
 
 ```bash
@@ -53,16 +58,17 @@ An unintended change to a golden file is the signal that a "no output change" cl
 
 ## Release
 
-1. Bump the version in `src/js/01-config.js` (`RELEASE`), `src/index.html` (header comment, release label, footer) and `CHANGELOG.md`; bump `PROJECT_VERSION` only when older releases must refuse the new project files.
-2. `python build.py`, run the tests, commit.
-3. Tag and publish the built file with its hash so users can verify a downloaded copy:
+1. Update the release number in `src/js/01-config.js`, the header comment, release label and footer in `src/index.html`, the README and the changelog. Only change `PROJECT_VERSION` when the file format requires it.
+2. Run `python build.py`, `python build.py --check` and the browser tests. Check the diff and commit the assembled HTML with its sources.
+3. Verify the reviewed commit on main, the CI run and the Pages deployment. Check out that exact commit in a clean worktree. Record the HTML file’s SHA-256 in the release notes and publish only that file as the application asset.
 
 ```bash
-git tag -a v0.8.0 -m "SwitchCard v0.8.0"
-git push origin main --tags
-sha256sum SwitchCard.html
-gh release create v0.8.0 SwitchCard.html --title "SwitchCard v0.8.0" --notes-file release-notes.md
+git tag -a v0.9.0 -m "SwitchCard v0.9.0"
+git push origin refs/tags/v0.9.0
+gh release create v0.9.0 SwitchCard.html --verify-tag --title "SwitchCard v0.9.0" --notes-file ../release-notes.md
 ```
+
+Compare the published asset and Pages HTML against the local hash. If a release is faulty, keep its tag intact. Correct main through normal review and publish a new patch version.
 
 ## Ground rules for changes
 

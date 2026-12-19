@@ -95,9 +95,9 @@ def test_example_header_blocks_a_non_example_recipe(page):
 
 
 # --- Team policy rules: the button says what it does ---
-def test_team_policy_button_says_rules_apply_as_you_type(page):
-    assert ev(page, "() => $('applyTeamPolicies').textContent") == "Tidy rules"
-    assert "Rules apply as you type." in ev(page, "() => $('teamPoliciesLive').textContent")
+def test_team_policy_button_stages_rules_until_apply(page):
+    assert ev(page, "() => $('applyTeamPolicies').textContent") == "Apply rules"
+    assert "Review changes before applying." in ev(page, "() => $('teamPoliciesLive').textContent")
     assert ev(page, "() => $('applyTeamPolicies').getAttribute('aria-describedby')") == "teamPoliciesLive"
 
 
@@ -120,7 +120,7 @@ def test_closing_the_export_write_dialog_returns_focus(page):
     page.wait_for_selector("dialog[open]")
     page.keyboard.press("Space")  # tick
     page.click("dialog[open] .dialog-actions button.primary")
-    page.wait_for_function("() => !busy && $('status').textContent.includes('SD-card ZIP exported')")
+    page.wait_for_function("() => !busy && $('status').textContent.includes('SD-card ZIP requested')")
     assert ev(page, "() => document.activeElement.id") == "downloadCard"
     assert len(downloads(page)) == 1
 
@@ -240,7 +240,7 @@ def test_bulk_export_shows_progress_and_stops_after_the_current_card(page):
     assert status.startswith("Export cancelled after card %d of 5." % len(cards))
     assert ev(page, "() => $('cdProgress').hidden") is True
     assert ev(page, "() => document.activeElement.id") in ("cdAll", "cdChanged")
-    page.wait_for_function("(n) => $('cdChanged').textContent === 'Changed and not exported (' + n + ')'", arg=5 - len(cards))
+    page.wait_for_function("(n) => $('cdChanged').textContent === 'New or changed ZIPs (' + n + ')'", arg=5 - len(cards))
     assert page.problems == []
 
 
@@ -283,4 +283,4 @@ def test_csv_template_and_project_names(page):
     page.wait_for_function("() => (window.__dl || []).length === 4")
     names = [x["name"] for x in downloads(page)]
     assert len(set(names[:3])) == 3 and names[2].endswith("-fields-only.csv")
-    assert names[3].startswith("switchcard-project-") and re.fullmatch(r"switchcard-project-\d+\.\d+\.\d+-\d{4}-\d{2}-\d{2}\.json", names[3])
+    assert names[3].startswith("switchcard-project-") and re.fullmatch(r"switchcard-project-\d+\.\d+\.\d+(?:-preview\.\d+)?-\d{4}-\d{2}-\d{2}\.json", names[3])

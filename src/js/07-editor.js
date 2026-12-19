@@ -7,6 +7,7 @@ function blockers(r, g, opts) {
   const a = [];
   if (editorPending)
     a.push("Apply recipe changes or Discard unapplied draft first.");
+  if (policyDraft !== null) a.push(pendingRuleReason());
   if (r.example)
     a.push("Example recipe: open Manage recipes & baseline, uncheck “Example recipe…”, then Apply recipe changes.");
   if (opts && opts.textOnly) {
@@ -51,7 +52,7 @@ function gateWord(reason) {
 // Short label of a non-blocking gate warning; the full sentence stays as the item's title.
 function gateWarnLabel(t) {
   return /^Baseline fingerprint DIFFERS/.test(t)
-    ? "Review: baseline fingerprint DIFFERS from the project's record (use the recorded folder, or Save project to record this one)"
+    ? "Review: baseline fingerprint DIFFERS from the project's record (use the recorded folder or review the new reference in Manage)"
     : t;
 }
 // The way out of a gate, as a button in the box: the Example recipe tick or the baseline loader.
@@ -111,9 +112,18 @@ function jumpToChecks() {
 // text node and its newline, and the box's textContent is the text byte for byte.
 function fillLines(pre, text) {
   const lines = String(text).split("\n");
-  const last = lines.length - 1;
-  pre.replaceChildren(...lines.map((line, i) => el("span", { className: "pl" }, line, i < last ? "\n" : ""))
-    .filter((b, i) => i < last || lines[i] !== ""));
+  // Preserve the exact string without allocating hundreds of thousands of DOM
+  // nodes (or passing that many arguments to replaceChildren) on a large import.
+  pre.classList.toggle("plain-long", lines.length > 12000);
+  if (lines.length > 12000) {
+    pre.textContent = text;
+    return;
+  }
+  const last = lines.length - 1, fragment = document.createDocumentFragment();
+  lines.forEach((line, i) => {
+    if (i < last || line) fragment.append(el("span", { className: "pl" }, line, i < last ? "\n" : ""));
+  });
+  pre.replaceChildren(fragment);
 }
 // A finding's place in a few characters: the field key, "Gi1/4 VLAN", "template", ...
 function findingShortName(f) {
@@ -163,10 +173,13 @@ function openBaselineLoader() {
 
 function renderPreview() {
   const r = current(),
-    g = generate(r),
+    // generate normalizes ports in place. Even a refresh of the applied preview
+    // while typing a draft must leave the live port assignments untouched.
+    g = generate(editorPending ? switchRowRecipe(r, null).rr : r, { trace: !$("recipeTrace").hidden }),
     b = blockers(r, g);
   // One block per line (its number is drawn by CSS); the box's textContent stays the text itself.
   fillLines($("preview"), g.text);
+  recipePreviewChanged(g);
   const meter = $("previewMeter");
   if (meter) meter.textContent = previewSizeLabel(g.text);
   // Status above the preview: at most one red box (errors) and one box for the result
@@ -186,6 +199,7 @@ function renderPreview() {
       g.errors.length === 1 ? "1 error blocks export" : g.errors.length + " errors block export",
       found("error").map((f) => ({ text: f.text, where: f.where }))));
   const policyHits = g.errors.length ? [] : policyViolations(g.text, teamPolicies);
+  if (policyDraft !== null) policyHits.unshift(pendingRuleReason());
   if (policyHits.length)
     $("checks").append(statusNotice("error",
       policyHits.length === 1 ? "1 team policy rule blocks export" : policyHits.length + " team policy rules block export",
@@ -193,19 +207,14 @@ function renderPreview() {
       "Rules are edited under Team security hints in Manage recipes & baseline."));
   if (!g.errors.length || notices.length) {
     const count = notices.length === 1 ? "1 note to review" : notices.length + " notes to review";
-    // Checks passed but an export gate holds (example recipe, baseline, draft): the verdict leads.
-    // The heading is "Export blocked" (red words) with the gates in a few words each, and the
-    // check result follows as a secondary line ("Checks: 0 errors · 1 note to review"), so one
-    // card never shows "Checks passed" above "Export blocked" as two verdicts (round 11). The
-    // gate under the Export button names the reasons in full with the way out. Without notes the
-    // box lists the gates as jumps too; with notes it stays short, so the pane keeps its preview
-    // lines and its footer. Amber, not green.
-    const gates = g.errors.length ? [] : b.filter((x) => !x.startsWith("Team policy:"));
+    // Real recipes lead with any export gate, then the checks. A practice recipe explains
+    // SD requirements once in #exportWhy and gives the check count here.
+    const gates = g.errors.length || r.example ? [] : b.filter((x) => !x.startsWith("Team policy:"));
     const head = g.errors.length
       ? count
       : gates.length
         ? { gate: "Export blocked", rest: " · " + gates.map(gateWord).join(" · ") }
-        : "Checks passed" + (notices.length ? " · " + count : "");
+        : (r.example ? "Configuration checks · 0 errors" : "Checks passed") + (notices.length ? " · " + count : "");
     const sub = g.errors.length || !gates.length ? "" : "Checks: 0 errors · " + (notices.length ? count : "nothing to review");
     const gateItems = notices.length ? [] : gates.map((t) => {
       const fix = GATE_FIXES.find(([re]) => re.test(t));
@@ -238,15 +247,16 @@ function renderPreview() {
   $("copyPreview").disabled = busy || !!g.errors.length;
   $("downloadCard").disabled =
     busy || !!g.errors.length || !!b.length;
-  $("savePackage").disabled = busy || editorPending || !baseline;
+  $("savePackage").disabled = busy || editorPending || policyDraft !== null || !baseline;
+  showTeamObservationOption();
   const why = [];
   if (editorPending)
     why.push("Apply recipe changes or Discard unapplied draft first.");
   if (g.errors.length) why.push("Fix red input errors first.");
   if (b.length) why.push(...b.filter((x) => !why.includes(x)));
   const ew = $("exportWhy");
-  if (ew) renderGate(ew, $("downloadCard").disabled ? (why.length ? why : ["Export unavailable."]) : [], "Ready to export.", "exportFixGate", found("error"),
-    [baselineDiffersWarning()].filter(Boolean));
+  if (ew && !workarea.practiceStatus(ew, r, why)) renderGate(ew, $("downloadCard").disabled ? (why.length ? why : ["Export unavailable."]) : [], "Ready to export.", "exportFixGate", found("error"),
+    reviewWarnings());
   $("downloadCard").title = $("downloadCard").disabled
     ? why.join(" ") || "Export blocked"
     : "Download ZIP for the SD card root";
@@ -347,8 +357,14 @@ function statusNotice(kind, heading, items, footer, ctx, sub) {
         b.type = "button";
         b.className = "finding-link";
         b.textContent = t.text;
-        b.addEventListener("click", t.run ? t.run : () => focusFinding(t.where, { ...(ctx || { view: "build" }), text: t.text }));
+        b.addEventListener("click", t.run ? t.run : () => {
+          const target = focusFinding(t.where, { ...(ctx || { view: "build" }), text: t.text });
+          if (target === $("template") && /^The template still contains the example header line/.test(t.text))
+            selectRecipeHeader();
+        });
         li.append(b);
+        if (t.where && t.where.kind === "port" && t.where.role && t.where.line)
+          li.append(recipeRoleLink(t.where));
         // The whole line is the target (round 12): a press on the line's own edge runs the jump.
         li.addEventListener("click", (e) => { if (e.target === li) b.click(); });
       }
@@ -381,7 +397,7 @@ function loadEditor() {
   $("recipeModel").value = r.model;
   $("firmwareRule").value = r.firmware.join("\n");
   $("template").value = r.template;
-  $("skuPreset").value = "";
+  portTools.loadHardware(r);
   $("interfaces").value = r.interfaces.join("\n");
   $("roleAccess").value = r.roles.access;
   $("roleTrunk").value = r.roles.trunk;
@@ -397,7 +413,8 @@ function loadEditor() {
     $("baseVersion").value = baseline.version;
   }
   if ($("teamHintsEditor")) $("teamHintsEditor").value = teamHints.join("\n");
-  if ($("teamPoliciesEditor")) $("teamPoliciesEditor").value = teamPolicies.join("\n");
+  loadPolicyEditor();
+  recipeEditorLoaded(r);
   if (typeof growEditorTextareas === "function") growEditorTextareas();
 }
 function lines(s) {
@@ -406,7 +423,9 @@ function lines(s) {
     .map((x) => x.trim())
     .filter(Boolean);
 }
-async function applyRecipe() {
+// The workbench and Apply use the same validation, cleanup and remap. All nested
+// assignments (including row overrides) belong to the candidate until confirmation.
+function readRecipeDraft() {
   const r = current(),
     names = lines($("interfaces").value),
     template = $("template").value,
@@ -417,8 +436,7 @@ async function applyRecipe() {
       routed: $("roleRouted").value,
     },
     mgmtInterface = $("mgmtInterface").value,
-    mgmtSources = $("mgmtSources").value,
-    wasExample = !!r.example;
+    mgmtSources = $("mgmtSources").value;
   if (!$("recipeName").value.trim()) throw Error("Enter a recipe name.");
   // Validate the CLEANED name, so an all-invisible name gets the specific message
   // and pasted invisible characters are cleaned (as announced) rather than refused.
@@ -478,36 +496,12 @@ async function applyRecipe() {
     ports: [],
   });
   if (textIssue) throw Error("Not applied — " + textIssue);
-  // Preview remap against proposed interface list before mutating the recipe.
-  const probe = {
-    interfaces: names,
-    ports: Array.isArray(r.ports) ? r.ports.map((p) => ({ ...p })) : [],
-  };
-  const remapPreview = normalizePorts(probe, { allowDrop: true });
-  // Per-switch port settings (v0.8.0) on interfaces that leave the list go with them. Settings
-  // already on unknown interfaces are not this Apply's drop: they stay (row errors).
-  const switchDrops = probeSwitchOverrideDrops(r, names).filter((d) => switchOverrideIface(d.name, r.interfaces) !== null);
-  const switchDropMsg = formatSwitchOverrideDrops(switchDrops);
-  const dropMsg = [formatPortRemapReport(remapPreview), switchDropMsg].filter(Boolean).join("\n\n");
-  if (dropMsg) {
-    if (
-      !(await confirmDialog(
-        "Drop unmatched port assignments?",
-        dropMsg +
-          "\n\nContinue Apply? Surviving ports keep their roles by name; new ports get defaults (first=Trunk).",
-        { ok: "Drop and apply", danger: true },
-      ))
-    )
-      throw Error("Apply cancelled — interface list not changed.");
-  }
-  const cleanName = sanitizeSingleLine($("recipeName").value).text.trim();
-  if (!cleanName) throw Error("Enter a recipe name after removing invisible characters.");
   const cleanFirmware = lines($("firmwareRule").value).map((f) => sanitizeSingleLine(f).text.trim()).filter(Boolean);
   const cleaned = [];
-  if (cleanName !== $("recipeName").value) cleaned.push("recipe name");
+  if (nameForCheck !== $("recipeName").value) cleaned.push("recipe name");
   if (cleanFirmware.join("\n") !== $("firmwareRule").value) cleaned.push("firmware labels");
-  Object.assign(r, {
-    name: cleanName,
+  const edits = {
+    name: nameForCheck,
     model: $("recipeModel").value,
     firmware: cleanFirmware,
     template,
@@ -518,14 +512,32 @@ async function applyRecipe() {
     example: $("exampleFlag").checked,
     provenanceComments: !!($("optProvenance") && $("optProvenance").checked),
     defaultInterface: !!($("optDefaultInterface") && $("optDefaultInterface").checked),
-  });
-  // Keep port roles by interface name even if a later path skips renderFields.
-  const remap = normalizePorts(r, { allowDrop: true });
-  alignSwitchOverrides(r, { drop: switchDrops }); // drops what the dialog listed; case-only renames re-key
-  if (r.ports.length > MAX_PORTS)
+  };
+  // History is unrelated to rendering and can be large. Keep the live history,
+  // device values and any extension properties intact on Apply.
+  const recipe = structuredClone({ ...r, ...edits, exports: {}, exportStates: {} });
+  const remap = normalizePorts(recipe, { allowDrop: true });
+  for (const p of recipe.ports) if (remap.added.includes(p.name)) Object.assign(p, { role: "unused", description: "" });
+  // Already unknown interfaces stay as row errors. Drop only newly removed ones.
+  const switchDrops = probeSwitchOverrideDrops(r, names).filter((d) => switchOverrideIface(d.name, r.interfaces) !== null);
+  alignSwitchOverrides(recipe, { drop: switchDrops });
+  const dropMsg = [formatPortRemapReport(remap), formatSwitchOverrideDrops(switchDrops)].filter(Boolean).join("\n\n");
+  if (recipe.ports.length > MAX_PORTS)
     throw Error(
       "Port table exceeds " + MAX_PORTS + " entries after interface remap.",
     );
+  edits.ports = recipe.ports;
+  if (Array.isArray(recipe.switches)) edits.switches = recipe.switches;
+  return { recipe, edits, remap, dropMsg, cleaned };
+}
+async function applyRecipe() {
+  if (reviewPendingProposal()) return;
+  const r = current(), wasExample = !!r.example;
+  const { recipe, edits, remap, dropMsg, cleaned } = readRecipeDraft();
+  const hardware = await portTools.reviewRemap(r, recipe, remap, dropMsg);
+  if (hardware) edits.portHardware = hardware;
+  if (current() !== r) return;
+  Object.assign(r, edits);
   editorPending = false;
   touch();
   renderAll();
@@ -552,7 +564,7 @@ async function applyRecipe() {
     msg += " Example flag cleared — Save project to keep this durable.";
   else msg += " Save a project or team package to keep your changes.";
   // Unticking Example is not the whole way out: the example header line blocks export too.
-  if (!r.example && String(r.template || "").includes(CONFIG.EXAMPLE_HEADER_LINE))
+  if (!r.example && recipeExampleHeader(r.template))
     msg += " The template still has the example header line, which blocks export until you replace it.";
   message(msg);
 }
@@ -560,13 +572,12 @@ async function applyRecipe() {
 // every other value (HOSTNAME, MGMT_IP, custom {{NTP_SERVER}}, serials...)
 // is treated as per-device and cleared. Port roles, VLANs and descriptions are kept.
 const NEW_SWITCH_KEEP_KEYS = ["MGMT_MASK", "MGMT_VLAN", "MGMT_LOOPBACK", "GATEWAY", "SITE"];
-function newSwitch() {
-  const r = current();
+function clearDeviceDefaults(r) {
   ensureRoles(r);
   normalizePorts(r);
   const cleared = [];
   for (const k of Object.keys(r.values))
-    if (!NEW_SWITCH_KEEP_KEYS.includes(k) && r.values[k] !== "") {
+    if (!keepSharedValue(r, k) && r.values[k] !== "") {
       r.values[k] = "";
       cleared.push(k);
     }
@@ -576,14 +587,12 @@ function newSwitch() {
     p.ip = "";
     p.mask = "";
   }
-  touch();
-  renderAll();
-  const kept = NEW_SWITCH_KEEP_KEYS.filter((k) => (r.values[k] || "") !== "");
-  message(
+  const kept = Object.keys(r.values).filter((k) => keepSharedValue(r, k) && (r.values[k] || "") !== "");
+  return (
     "New switch: cleared " +
       (cleared.length ? cleared.join(", ") : "no per-device values (already empty)") +
       (routedCleared ? " and routed IP/mask on " + routedCleared + " port(s)" : "") +
       ". Kept site-wide " + (kept.length ? kept.join(", ") : "values (none set)") +
-      ", port roles, VLANs and descriptions — review them before export.",
+      ", port roles, VLANs and descriptions — review them before export."
   );
 }

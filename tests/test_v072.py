@@ -1,5 +1,5 @@
 """Tests for v0.7.2: port columns in the fleet CSV, the port CSV on the page, Set role on checked."""
-from helpers import ev
+from helpers import ev, click_dialog
 
 
 def test_resolve_port_names(page):
@@ -67,23 +67,26 @@ def test_port_csv_round_trip_and_apply(page):
 
 
 def test_port_csv_panel_and_bulk_role_in_ui(page):
-    r = ev(page, r"""() => {
-        $('portCsv').value = 'INTERFACE,DESCRIPTION\nGi1/4,Camera-01\n';
-        $('applyPortCsv').click();
-        const desc = current().ports[3].description;
-        const picks = ['GigabitEthernet1/5', 'GigabitEthernet1/6', 'GigabitEthernet1/7'];
-        document.querySelectorAll('#ports input.portPick').forEach((c) => { c.checked = picks.includes(c.dataset.port); });
-        $('bulkRole').value = 'access';
-        $('applyBulkRole').click();
-        const roles = current().ports.slice(4, 7).map((p) => p.role);
-        const still = [...document.querySelectorAll('#ports input.portPick:checked')].map((c) => c.dataset.port);
-        $('bulkVlan').value = '20';
-        $('applyBulkVlan').click();
-        return { desc, roles, still, vlans: current().ports.slice(4, 7).map((p) => p.vlan), panel: !$('portCsvPanel').hidden,
-                 errors: generate(current()).errors, status: $('status').textContent };
-    }""")
-    assert r["desc"] == "Camera-01" and r["panel"]
-    assert r["roles"] == ["access", "access", "access"]
-    assert r["still"] == ["GigabitEthernet1/5", "GigabitEthernet1/6", "GigabitEthernet1/7"]
-    assert r["vlans"] == ["20", "20", "20"] and r["errors"] == []
-    assert "Updated VLAN on 3 ports" in r["status"]
+    ev(page, "() => { $('portCsvPanel').open = true; }")
+    page.fill('#portCsv', 'INTERFACE,DESCRIPTION\nGi1/4,Camera-01\n')
+    initial = ev(page, "() => current().ports[3].description")
+    page.click('#applyPortCsv')
+    assert ev(page, "() => current().ports[3].description") == initial
+    click_dialog(page, 'Apply changes')
+    assert ev(page, "() => current().ports[3].description") == 'Camera-01'
+    picks = ['GigabitEthernet1/5', 'GigabitEthernet1/6', 'GigabitEthernet1/7']
+    for name in picks:
+        page.check(f'#ports input.portPick[data-port="{name}"]')
+    # Access without an assigned VLAN is no longer an intermediate commit.
+    page.select_option('#bulkRole', 'access')
+    page.fill('#bulkVlan', '20')
+    page.click('#applyBulkRole')
+    click_dialog(page, 'Apply changes')
+    assert ev(page, "() => current().ports.slice(4, 7).map(p => p.role)") == ['access'] * 3
+    assert ev(page, "() => current().ports.slice(4, 7).map(p => p.vlan)") == ['20'] * 3
+    assert page.locator('#ports input.portPick:checked').evaluate_all('items => items.map(c => c.dataset.port)') == picks
+    page.fill('#bulkVlan', '22')
+    page.click('#applyBulkVlan')
+    click_dialog(page, 'Apply changes')
+    assert ev(page, "() => current().ports.slice(4, 7).map(p => p.vlan)") == ['22'] * 3
+    assert ev(page, "() => generate(current()).errors") == []

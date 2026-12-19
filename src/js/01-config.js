@@ -61,15 +61,16 @@ const freezeIfaces = (arr) => Object.freeze(arr.slice());
    The UI accent colour lives in CSS (--accent), not here.
    ======================================================================== */
 const CONFIG = Object.freeze({
-  RELEASE: "0.8.0",
-  AUTOSAVE_KEY: "switchcard-autosave-v21",
-  // Autosave key used before v0.5.10. Read once for import; never written or deleted.
-  LEGACY_AUTOSAVE_KEYS: Object.freeze(["switchcard-autosave-v20"]),
-  LEGACY_AUTOSAVE_READ_KEY: "switchcard-autosave-v20-read",
-  AUTOSAVE_BACKUP_KEY: "switchcard-autosave-backups",
-  // v0.5.11 kept three separate backup keys. They are migrated into AUTOSAVE_BACKUP_KEY once
-  // and deleted only after that single array has been written successfully.
-  AUTOSAVE_BACKUP_KEYS: ["switchcard-autosave-backup", "switchcard-autosave-backup-2", "switchcard-autosave-backup-3"],
+  RELEASE: "0.9.0",
+  AUTOSAVE_KEY: "switchcard-autosave-v22",
+  // A new writer must not overwrite work that older releases can still open.
+  LEGACY_AUTOSAVE_KEYS: Object.freeze(["switchcard-autosave-v21", "switchcard-autosave-v20"]),
+  LEGACY_AUTOSAVE_READ_KEY: "switchcard-autosave-v22-imported",
+  AUTOSAVE_BACKUP_KEY: "switchcard-autosave-v22-backups",
+  // Previous releases still own their backup array and the earlier per-slot keys.
+  // Show them alongside the current ring without migrating or deleting the originals.
+  LEGACY_AUTOSAVE_BACKUP_KEY: "switchcard-autosave-backups",
+  AUTOSAVE_BACKUP_KEYS: Object.freeze(["switchcard-autosave-backup", "switchcard-autosave-backup-2", "switchcard-autosave-backup-3"]),
   MAX_AUTOSAVE_BACKUPS: 3,
   // "Clear browser autosave" removes every localStorage key that starts with this prefix.
   STORAGE_PREFIX: "switchcard-",
@@ -77,7 +78,8 @@ const CONFIG = Object.freeze({
   // v5 (0.7.0): teamPolicies (export-blocking rules), baseline fingerprints, per-recipe export
   // history. v4 (0.6.0): mgmtInterface / mgmtSources. Older files open unchanged; older releases
   // refuse newer files so a policy is never silently ignored.
-  PROJECT_VERSION: 5,
+  // v6 protects per-switch omissions, custom field constraints and separate media records.
+  PROJECT_VERSION: 6,
   PROJECT_FORMAT: "switchcard-project",
   AUTOSAVE_FORMAT: "switchcard-autosave",
   MODELS: Object.freeze(["IE3100", "IE3x00", "IE9300"]),

@@ -185,10 +185,12 @@ def test_example_header_check_selects_the_header_line(page):
 
 def test_export_csv_points_out_formula_like_cells(page):
     ev(page, """() => { const r = current(); r.switches = countedUpRows(r, [], 2).rows;
-        r.switches[1].values.SITE = "=cmd|' /C calc'!A0"; showView('switches'); }""")
+        r.switches[1].values.SITE = "=1+1"; showView('switches'); }""")
     stub_downloads(page)
     page.click("#swExport")
+    assert downloads(page) == []
+    click_dialog(page, "Download exact raw CSV")
     d = downloads(page)
-    assert "=cmd|' /C calc'!A0" in d[0]["text"]  # the value itself is kept for the round trip
+    assert "=1+1" in d[0]["text"]  # the value itself is kept for the round trip
     st = ev(page, "() => $('status').textContent")
     assert "1 cell starts with =, +, - or @ (row 2 SITE)" in st

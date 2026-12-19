@@ -1,9 +1,53 @@
+// Assess only a simple, resolved L2 stanza. A candidate is never proof of connectivity.
+// In particular the creation list (p.vlan on a standard Trunk) says nothing about membership.
+function managementPortPath(p, stanza, mv) {
+  const commands = stanza.split("\n").map((line) => line.trim().toLowerCase().replace(/\s+/g, " "))
+    .filter((line) => line && !/^(?:!|description(?: |$))/.test(line));
+  if (commands.shift() !== "interface " + p.name.toLowerCase()) return "unknown";
+  const trunk = p.role === "trunk";
+  let membership = null, mode = false;
+  for (const line of commands) {
+    if (line === "no shutdown" || line === "switchport") continue;
+    if (line === "switchport mode " + p.role) {
+      mode = true;
+      continue;
+    }
+    if (!trunk && /^(spanning-tree portfast|spanning-tree bpduguard enable)$/.test(line)) continue;
+    if (trunk && /^switchport trunk native vlan \d+$/.test(line)) continue;
+    const prefix = trunk ? "switchport trunk allowed vlan " : "switchport access vlan ";
+    if (!line.startsWith(prefix) || membership !== null) return "unknown";
+    membership = line.slice(prefix.length);
+  }
+  if (!trunk) return !vlan(membership) ? "unknown" : +membership === +mv ? "candidate" : "other";
+  if (membership === null) return mode ? "candidate" : "unknown";
+  if (!vlans(membership)) return "unknown"; // add/remove/except, multiple commands, etc.
+  const included = membership.split(",").some((part) => {
+    const [lo, hi = lo] = part.split("-").map(Number);
+    return lo <= +mv && +mv <= hi;
+  });
+  return included ? "candidate" : "excluded";
+}
+
 // --- Generate: recipe + values + ports -> editcontent.txt text ---
 // Returns { text, errors, warnings, asciiIssue, findings }. findings = [{level, text, where}]: the same
 // strings as errors/warnings (same order, de-duplicated by level+text), each with the place it points at. Any error blocks preview copy and export. The
 // returned text is exactly what is shown in the preview and written into the ZIP.
 // blockers() = export gates (example flag, baseline match); generate().errors = input validation
-function generate(r) {
+// The two distributed practice headers have the same export gate. Never migrate the
+// operator's template on open, duplicate or preview.
+function recipeExampleHeader(text) {
+  if (!/example[ \t]+only/i.test(text)) return "";
+  const headers = [CONFIG.EXAMPLE_HEADER_LINE, "! EXAMPLE ONLY - fictional demo, not a real configuration"];
+  for (const raw of text.split("\n")) {
+    const line = raw.trim().replace(/[ \t]+/g, " ").toLowerCase();
+    if (headers.some((header) => header.toLowerCase() === line)) return raw.trim();
+  }
+  return "";
+}
+const RECIPE_PORT_ATTR = Object.freeze({
+  INTERFACE: "role", VLAN: "vlan", DESCRIPTION: "description", PORT_IP: "ip", PORT_MASK: "mask",
+});
+function generate(r, opts) {
   ensureRoles(r);
   const errors = [],
     warnings = [],
@@ -16,6 +60,7 @@ function generate(r) {
   const prt = (name, attr) => ({ kind: "port", name, attr });
   const TPL = { kind: "template" };
   const dkeys = deviceKeys(r);
+  const trace = opts && opts.trace ? recipeSourceTrace(r, dkeys, opts.row) : null;
   // Port-level placeholders never come from recipe values.
   const values = {};
   for (const [k, v] of Object.entries(r.values || {}))
@@ -24,6 +69,8 @@ function generate(r) {
   for (const k of dkeys) {
     const v = values[k] || "";
     if (!v.trim()) E(k + " is required.", fld(k));
+    const typeError = customValueError(k, v, r.fieldSpecs?.[k]);
+    if (typeError) E(typeError, fld(k));
     if (singleLineBad(v)) {
       E(k + " must be a single line.", fld(k));
       const hit = findInvisibleChar(v);
@@ -131,6 +178,7 @@ function generate(r) {
   }
   let portText = "";
   const routedIps = [];
+  const managementPaths = [];
   // Ports whose interface is not in the recipe's list block export (even for VLANS-only templates).
   const ifaceSet = new Set((r.interfaces || []).map((n) => String(n).toLowerCase()));
   for (const p of r.ports || []) {
@@ -142,8 +190,11 @@ function generate(r) {
       );
   }
   for (const f of portVlanFindings(r)) E(f.text, f.where);
-  const usesPorts = keys(r.template).includes("PORTS");
+  const mainTokens = recipeTokens(r.template);
+  const tkeys = mainTokens.map((t) => t.key);
+  const usesPorts = tkeys.includes("PORTS");
   if (usesPorts) {
+    const byRole = new Map();
     for (const p of r.ports) {
       if (!ifaceSet.has(String(p.name || "").toLowerCase())) continue;
       if (p.role === "routed") {
@@ -214,10 +265,15 @@ function generate(r) {
           );
       }
       if (!ROLE_NAMES.includes(p.role)) E(p.name + ": unknown role.", prt(p.name, "role"));
-      const template = r.roles[p.role] || "";
+      const template = ROLE_NAMES.includes(p.role) ? r.roles[p.role] : "";
+      if (!byRole.has(p.role)) {
+        const tokens = recipeTokens(template);
+        byRole.set(p.role, { tokens, used: new Set(tokens.map((t) => t.key)) });
+      }
+      const { tokens, used } = byRole.get(p.role);
       if (!template.trim()) E(p.name + ": the selected role has no commands.", prt(p.name, "role"));
       // A description only reaches the card when the role template uses {{DESCRIPTION}}.
-      if (desc.trim() && !/{{\s*DESCRIPTION\s*}}/.test(template))
+      if (desc.trim() && !used.has("DESCRIPTION"))
         W(p.name + ": its description is not used, because the " + p.role + " role template has no {{DESCRIPTION}} line.", prt(p.name, "description"));
       const portValues = {
         ...values,
@@ -230,28 +286,62 @@ function generate(r) {
       // A role line that uses {{VLAN}} / {{PORT_IP}} / {{PORT_MASK}} must not be emitted
       // with that value empty (e.g. a team Trunk template with "switchport trunk allowed vlan {{VLAN}}"
       // and an empty VLAN field would otherwise emit an incomplete command and leave the trunk open).
-      for (const line of template.split("\n"))
-        for (const ph of ["VLAN", "PORT_IP", "PORT_MASK"])
-          if (line.includes("{{" + ph + "}}") && !String(portValues[ph] || "").trim())
-            E(p.name + ": the " + p.role + " role line \"" + line.trim() + "\" uses {{" + ph + "}}, but this port has no " +
-              (ph === "VLAN" ? "VLAN" : ph === "PORT_IP" ? "IP" : "mask") + " — fill it in or remove that line from the role template.",
-              prt(p.name, ph === "VLAN" ? "vlan" : ph === "PORT_IP" ? "ip" : "mask"));
-      let stanza = substitute(template, portValues);
+      for (const { key, line, col } of tokens) {
+        if (!["VLAN", "PORT_IP", "PORT_MASK"].includes(key)) continue;
+        const where = { ...prt(p.name, RECIPE_PORT_ATTR[key]), role: p.role, line, col };
+        const label = p.name + ": the " + p.role + " role line " + line + " uses {{" + key + "}}";
+        const raw = String(p[where.attr] || ""), value = raw.trim();
+        if (!value)
+          E(label + ", but this port has no " + (key === "VLAN" ? "VLAN" : key === "PORT_IP" ? "IP" : "mask") +
+            " — fill it in or remove that line from the role template.", where);
+        // The standard Access/Trunk VLAN and Routed address checks above don't cover
+        // these inputs when a team uses them in a different role.
+        else if (key === "VLAN" && !["access", "trunk"].includes(p.role) &&
+          (singleLineBad(raw) || !vlan(value) || isReservedVlan(value)))
+          E(label + " — enter a single non-reserved VLAN from 1 to 4094.", where);
+        else if (key === "PORT_MASK" && p.role !== "routed" && (singleLineBad(raw) || !contiguousMask(value)))
+          E(label + " — enter an IPv4 subnet mask with contiguous network bits.", where);
+        else if (key === "PORT_IP" && p.role !== "routed") {
+          const mask = String(p.mask || "").trim();
+          if (singleLineBad(raw) || !ipv4(value)) E(label + " — enter a valid IPv4 address.", where);
+          else {
+            const problem = hostAddressProblem(value) ||
+              (used.has("PORT_MASK") && contiguousMask(mask) && subnetEdgeProblem(value, maskPrefix(mask)));
+            if (problem) E(label + " — " + value + " " + problem + ".", where);
+          }
+        }
+      }
+      let stanza = expandRecipeTokens(template, portValues, tokens, trace && trace.role(p));
+      if (p.role === "trunk" && (p.nativeVlan || p.allowedVlans)) {
+        const opts = portTools.trunkCommands(r, p);
+        if (opts.error) E(p.name + ": " + opts.error, { ...prt(p.name, "trunkSettings"), trunkAttr: opts.field });
+        else {
+          if (trace) trace.trunk(p, stanza, opts.lines);
+          stanza = stanza.replace(/^ switchport mode trunk\r?$/m, " switchport mode trunk\n" + opts.lines.join("\n"));
+        }
+      }
       // An empty description omits the "description" line entirely (some images reject a bare one).
       if (!desc.trim())
         stanza = stanza
           .split("\n")
-          .filter((line) => !/^\s*description\s*$/i.test(line))
+          .filter((line, i) => {
+            if (!/^\s*description\s*$/i.test(line)) return true;
+            if (trace) trace.omit(i);
+            return false;
+          })
           .join("\n");
+      if (!loopbackMgmt && (p.role === "access" || p.role === "trunk"))
+        managementPaths.push(managementPortPath(p, stanza, values.MGMT_VLAN));
       // Optional "default interface" (per recipe, off by default, not device-tested).
       if (r.defaultInterface === true) stanza = "default interface " + p.name + "\n" + stanza;
-      portText += stanza.trimEnd() + "\n";
+      stanza = stanza.trimEnd();
+      if (trace) trace.port(p, stanza);
+      portText += stanza + "\n";
     }
   }
   // {{VLANS}}: reserved VLANs are excluded; size warning and hard cap (never truncated).
   const vinfo = collectLayer2VlanInfo(r);
   const vlanIds = vinfo.ids;
-  const tkeys = keys(r.template);
   if (tkeys.includes("VLANS")) {
     if (vinfo.reserved.length)
       W(
@@ -277,12 +367,19 @@ function generate(r) {
     const mv = (values.MGMT_VLAN || "").trim();
     if (!active.length && (r.ports || []).length)
       W("No port is Access, Trunk or Routed — the switch would have no active data ports.", { kind: "ports" });
-    else if (dkeys.includes("MGMT_VLAN") && vlan(mv)) {
-      const hasTrunk = active.some((p) => p.role === "trunk");
-      const onAccess = active.some((p) => p.role === "access" && vlan((p.vlan || "").trim()) && +p.vlan.trim() === +mv);
-      if (!hasTrunk && !onAccess)
+    else if (!loopbackMgmt && dkeys.includes("MGMT_VLAN") && vlan(mv) &&
+        substitute(r.template, values).split("\n").some((line) => {
+          const svi = /^\s*interface\s+vlan\s*(\d+)\s*$/i.exec(line);
+          return svi && +svi[1] === +mv;
+        })) {
+      // A second source of membership commands outside the role stanzas is opaque here.
+      if (managementPaths.includes("unknown") || /^\s*(?:no\s+)?(?:switchport\b|interface\s+range\b)/im.test(r.template))
+        W("Management VLAN " + +mv + " path unassessed — custom interface commands need device review. Check access membership and trunk allowed lists.", fld("MGMT_VLAN"));
+      else if (!managementPaths.includes("candidate") && managementPaths.includes("excluded"))
+        W("Management VLAN " + +mv + " is excluded by every explicit Trunk allowed list and has no matching Access port. Review the path to interface Vlan" + +mv + " on the device.", fld("MGMT_VLAN"));
+      else if (!managementPaths.includes("candidate"))
         W(
-          "Management VLAN " + +mv + " is not on any Access port and there is no Trunk port — interface Vlan" + +mv + " may stay down and remote management would be lost.",
+          "Management VLAN " + +mv + " is not on any Access port and there is no Trunk port. Interface Vlan" + +mv + " may stay down. Review the management path on the device.",
           fld("MGMT_VLAN"),
         );
     }
@@ -309,14 +406,14 @@ function generate(r) {
         "The template has {{MGMT_SOURCES}} but the management source commands list is empty — no source-interface lines are generated.",
         { kind: "sources" },
       );
-    sourcesText = substitute(srcTpl, values).trimEnd();
+    sourcesText = expandRecipeTokens(srcTpl, values, recipeTokens(srcTpl), trace && trace.sources).trimEnd();
   }
-  const text = substitute(r.template, {
+  const text = expandRecipeTokens(r.template, {
     ...values,
     PORTS: portText.trimEnd(),
     VLANS: formatVlansBlock(vlanIds),
     MGMT_SOURCES: sourcesText,
-  });
+  }, mainTokens, trace && trace.template(vlanIds));
   // When braces came from a value/description, the field-specific error is enough.
   if (/{{|}}/.test(text) && !errors.some((e) => /must not contain \{\{ or \}\}/.test(e)))
     E("The template contains unresolved or unsupported placeholders.", TPL);
@@ -445,9 +542,10 @@ function generate(r) {
   // A recipe taken over from an example (Example recipe unticked) must not ship the example's
   // header line. Example recipes are already blocked by the example gate, so their text and
   // findings stay as they were.
-  if (r.example !== true && normalized.split("\r\n").some((l) => l.trim() === CONFIG.EXAMPLE_HEADER_LINE))
+  const header = r.example !== true && recipeExampleHeader(normalized);
+  if (header)
     E(
-      "The template still contains the example header line (" + CONFIG.EXAMPLE_HEADER_LINE +
+      "The template still contains the example header line (" + header +
         "). Replace it with your own tested configuration header.",
       TPL,
     );
@@ -469,6 +567,7 @@ function generate(r) {
     );
   return {
     text: normalized,
+    ...(trace ? { sourceMap: trace.finish(normalized) } : {}),
     errors: [...new Set(errors)],
     warnings: [...new Set(warnings)],
     asciiIssue,

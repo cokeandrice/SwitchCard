@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.9.0 — 2026-12-19
+
+**Upgrade with a copy of your project.** SwitchCard reads project versions 1–6 and saves version 6. Keep your original file if you still use an older release. This version uses a separate browser autosave slot. Firmware remains outside project JSON.
+
+- **Recipes and defaults.** Edit templates and roles alongside a selected switch’s output. Trace generated lines back to inputs, convert known-good text into a template and define typed fields. Start a one-off switch or preview changes to shared defaults.
+- **Ports and VLANs.** Review and undo bulk changes, protect uplinks, reuse port profiles and see inherited descriptions. Standard trunks have separate controls for VLAN creation, native VLAN and allowed membership.
+- **Fleet spreadsheets.** Download empty headers, edit sparse overrides, capture resolved snapshots and import a port schedule keyed by hostname and interface. Search the fleet, duplicate a selected switch with incremented identity values and follow problems back to their source.
+- **Policies and recovery.** Preview policy changes across recipes. Apply checks per interface, pause autosave in one tab and save a separate copy if another tab changes the workspace.
+- **Cards and handoff.** Separate text history, ZIP requests, file verification and equipment observations. Compare baseline inventories, plan batches, retry unverified requests and check saved ZIPs or extracted card roots. Equipment notes are opt-in for team packages.
+- **Navigation.** Try a three-switch sample fleet, choose visible columns and use keyboard navigation on smaller screens.
+
+SwitchCard still runs from one offline HTML file. The existing SyncConfig example is unchanged. File checks cannot establish switch compatibility or confirm a successful boot. Verify your setup on an isolated spare.
+
 ## v0.8.0 — 2026-10-10
 
 Many-switches release. Single-card output is byte-for-byte unchanged (golden tests; only the optional provenance header shows the new version) and project files stay schema **v5**: the switch list is an optional `switches` field inside each recipe. v0.7.3 opens v0.8.0 project files and keeps the list when it saves them again.

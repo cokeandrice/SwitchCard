@@ -214,7 +214,7 @@ def test_export_dialog_requires_review_tick(page):
         page.locator("dialog[open] .dialog-actions button", has_text="Download ZIP").is_disabled()
     page.check("dialog[open] input[type=checkbox]")
     click_dialog(page, "Download ZIP")
-    page.wait_for_function("() => document.getElementById('status').textContent.includes('SD-card ZIP exported')")
+    page.wait_for_function("() => document.getElementById('status').textContent.includes('SD-card ZIP requested')")
     d = downloads(page)
     assert len(d) == 1 and d[0]["name"].endswith(".zip")
 
@@ -520,13 +520,12 @@ def test_open_lists_unmatched_switch_settings(page):
 
 
 def test_duplicate_recipe_copies_switches_with_new_ids(page):
-    r = ev(page, r"""() => {
-        const r = current(); r.switches = """ + _ROWS + r""";
-        const orig = JSON.parse(JSON.stringify(r.switches));
-        document.getElementById('duplicate').click();
-        const c = current();
-        return { differs: c.id !== r.id, orig, origNow: r.switches, copy: c.switches };
-    }""")
+    orig = ev(page, "() => {const r=current(); r.switches=" + _ROWS +
+              "; showView('manage'); return structuredClone(r.switches)}")
+    page.click("#duplicate")
+    click_dialog(page, "Include 2 switches")
+    r = ev(page, """orig => ({differs: current().id !== recipes[0].id,
+        orig, origNow: recipes[0].switches, copy: current().switches})""", orig)
     assert r["differs"] is True and r["origNow"] == r["orig"]
     assert len(r["copy"]) == 2
     for a, b in zip(r["orig"], r["copy"]):
@@ -547,7 +546,7 @@ def test_rail_switches_views_and_locks_with_a_draft(page):
     ev(page, "() => { current().switches = [{ id: 'a', values: { HOSTNAME: 'sw-a' }, ports: {} }, { id: 'b', values: { HOSTNAME: 'sw-a' }, ports: {} }]; renderPreview(); }")
     page.wait_for_timeout(400)
     assert ev(page, "() => $('chipSwitches').textContent") == "2 switches · 2 errors"  # both rows of a duplicate (gauntlet r1, C1)
-    assert ev(page, "() => $('chipCards').textContent").endswith("up to date")
+    assert ev(page, "() => $('chipCards').textContent") == "0 of 2 verified"
     assert ev(page, "() => $('chipManage').textContent") != ""
     # pending draft locks the other views
     ev(page, "() => { showView('manage'); editorPending = true; }")
@@ -656,12 +655,15 @@ def test_import_dialog_replace_add_and_decode_warning(page):
     # errors disable Replace the list / Add to the list
     page.fill("dialog[open] textarea", "foo bar\n1\n")
     assert ev(page, "() => [...document.querySelectorAll('dialog[open] .dialog-actions button')].filter((b) => b.disabled).length") == 2
-    page.fill("dialog[open] textarea", "HOSTNAME,SITE,NOPE,Gi1/3 description\nA-01,Plant,x,uplink\nA-02,,,\n")
+    page.fill("dialog[open] textarea", "HOSTNAME,SITE,NOPE,Gi1/3 description,MGMT_IP\nA-01,Plant,x,uplink,192.0.2.21\nA-02,,,,192.0.2.22\n")
     text = page.inner_text("dialog[open]")
     assert "2 rows" in text and "NOPE" in text and "GigabitEthernet1/3 description" in text
     click_dialog(page, "Replace the list")
     rows = ev(page, "() => current().switches")
-    assert [r["values"] for r in rows] == [{"HOSTNAME": "A-01", "SITE": "Plant"}, {"HOSTNAME": "A-02"}]
+    assert [r["values"] for r in rows] == [
+        {"HOSTNAME": "A-01", "SITE": "Plant", "MGMT_IP": "192.0.2.21"},
+        {"HOSTNAME": "A-02", "MGMT_IP": "192.0.2.22"},
+    ]
     assert rows[0]["ports"] == {"GigabitEthernet1/3": {"description": "uplink"}} and rows[1]["ports"] == {}
     assert ev(page, "() => document.querySelectorAll('#swRows tr[data-row]').length") == 2
     page.click("#swImport")
@@ -802,8 +804,8 @@ def test_cards_single_and_all_exports_record_history(page):
     ids = _cards_setup(page)
     assert ev(page, "() => $('cdRows').querySelectorAll('tr[data-row]').length") == 3
     assert "Ready to export 3 cards." in page.inner_text("#cdGates")
-    assert page.inner_text(_cd_row(ids[1], "td.cd-last")) == "not exported"
-    assert page.inner_text("#cdChanged") == "Changed and not exported (3)"
+    assert page.inner_text(_cd_row(ids[1], "td.cd-last")) == "No text history"
+    assert page.inner_text("#cdChanged") == "New or changed ZIPs (3)"
     stub_downloads(page)
     rel = ev(page, "() => RELEASE")
     page.click(_cd_row(ids[1], "button.cd-card"))
@@ -814,9 +816,9 @@ def test_cards_single_and_all_exports_record_history(page):
     click_dialog(page, "Download ZIP")
     page.wait_for_function("() => (window.__dl || []).length === 1")
     assert downloads(page)[0]["name"] == "IE3100-DEMO-02-switchcard-%s-sdcard.zip" % rel
-    page.wait_for_function("(s) => document.querySelector(s).textContent.startsWith('up to date')", arg=_cd_row(ids[1], "td.cd-last"))
+    page.wait_for_function("(s) => document.querySelector(s).textContent.startsWith('Text matches')", arg=_cd_row(ids[1], "td.cd-last"))
     assert ev(page, "() => Object.keys(current().exports)") == ["ie3100-demo-02"]
-    assert page.inner_text("#cdChanged") == "Changed and not exported (2)"
+    assert page.inner_text("#cdChanged") == "New or changed ZIPs (2)"
     # status button opens Switches with the row selected
     page.click(_cd_row(ids[0], "button.cd-status"))
     assert ev(page, "() => [currentView, swSelectedId]") == ["switches", ids[0]]
@@ -830,7 +832,7 @@ def test_cards_single_and_all_exports_record_history(page):
     page.wait_for_function("() => (window.__dl || []).length === 4", timeout=10000)
     assert _zip_names(downloads(page)) == sorted(
         ["IE3100-DEMO-0%d-switchcard-%s-sdcard.zip" % (i, rel) for i in (1, 2, 3)] + ["switchcard-fleet-%s-manifest.txt" % rel])
-    page.wait_for_function("() => $('cdChanged').textContent === 'Changed and not exported (0)'")
+    page.wait_for_function("() => $('cdChanged').textContent === 'New or changed ZIPs (0)'")
     assert page.is_disabled("#cdChanged")
     assert page.problems == []
 
@@ -842,10 +844,10 @@ def test_changed_only_after_template_edit(page):
     page.check("dialog[open] input[type=checkbox]")
     click_dialog(page, "Download 3 ZIPs + manifest")
     page.wait_for_function("() => (window.__dl || []).length === 4", timeout=10000)
-    page.wait_for_function("() => $('cdChanged').textContent === 'Changed and not exported (0)'")
+    page.wait_for_function("() => $('cdChanged').textContent === 'New or changed ZIPs (0)'")
     # only row 3's SITE changes
     ev(page, "() => { current().switches[2].values.SITE = 'Plant C'; touch(); renderPreview(); }")
-    page.wait_for_function("() => $('cdChanged').textContent === 'Changed and not exported (1)'")
+    page.wait_for_function("() => $('cdChanged').textContent === 'New or changed ZIPs (1)'")
     assert page.is_enabled("#cdChanged")
     assert page.inner_text(_cd_row(ids[2], "button.cd-diff")) == "changed"
     assert page.inner_text(_cd_row(ids[2], "td.cd-last")).startswith("changed since")
@@ -863,7 +865,7 @@ def test_changed_only_after_template_edit(page):
     page.wait_for_function("() => (window.__dl || []).length === 2", timeout=10000)
     names = _zip_names(downloads(page))
     assert len(names) == 2 and names[0].startswith("IE3100-DEMO-03-") and "manifest" in names[1]
-    page.wait_for_function("() => $('cdChanged').textContent === 'Changed and not exported (0)'")
+    page.wait_for_function("() => $('cdChanged').textContent === 'New or changed ZIPs (0)'")
     # a template edit applied in Manage marks every card changed
     ev(page, r"""() => { showView('manage'); const el = document.getElementById('template');
         el.value = el.value.replace('\nend\n', '\nntp server 192.0.2.250\nend\n');
@@ -871,7 +873,7 @@ def test_changed_only_after_template_edit(page):
     page.wait_for_function("() => !editorPending")
     assert ev(page, "() => current().template.includes('ntp server 192.0.2.250')") is True
     ev(page, "() => showView('cards')")
-    page.wait_for_function("() => $('cdChanged').textContent === 'Changed and not exported (3)'")
+    page.wait_for_function("() => $('cdChanged').textContent === 'New or changed ZIPs (3)'")
     lasts = ev(page, "() => [...document.querySelectorAll('#cdRows td.cd-last')].map((t) => t.textContent)")
     assert all(s.startswith("changed since") for s in lasts), lasts
 
@@ -887,7 +889,9 @@ def test_cards_gates_example_and_errors(page):
     assert page.is_disabled(_cd_row(ids[1], "button.cd-card"))
     assert page.is_enabled(_cd_row(ids[0], "button.cd-card"))
     stub_downloads(page)
-    page.click("#cdAll")
+    assert page.is_disabled("#cdAll")
+    assert "Rows with errors" in page.get_attribute("#cdAll", "title")
+    ev(page, "() => exportCardsBulk('all')")  # the export path also rejects the row
     page.wait_for_function("() => $('status').textContent.includes('Rows with errors: 2 (') && $('status').textContent.includes('nothing was exported')")
     assert ev(page, "() => !!document.querySelector('dialog[open]')") is False
     assert downloads(page) == []
@@ -950,7 +954,9 @@ def test_cards_team_policy_row_blocks(page):
     assert "Rows with errors: 2 (team policy: forbidden pattern present: ^hostname IE3100-DEMO-02$)." in page.inner_text("#cdGates")
     assert page.inner_text(_cd_row(ids[1], "button.cd-status")) == "1 error · policy: forbid ^hostname IE3100-DEMO-02$"  # r6: the kind under the count; r12: the rule in the title
     stub_downloads(page)
-    page.click("#cdAll")
+    assert page.is_disabled("#cdAll")
+    assert "Rows with errors" in page.get_attribute("#cdAll", "title")
+    ev(page, "() => exportCardsBulk('all')")  # the export path also rejects the row
     page.wait_for_function("() => $('status').textContent.includes('Rows with errors: 2 (') && $('status').textContent.includes('nothing was exported')")
     assert ev(page, "() => !!document.querySelector('dialog[open]')") is False
     assert downloads(page) == []
@@ -965,7 +971,7 @@ def test_cards_empty_list_still_shows_gates(page):
 # $('checks').textContent for example 0. Round 11: the verdict leads (Export blocked, the gates in a
 # few words), the check result follows as a secondary line, then the notes.
 EXAMPLE0_CHECKS_TEXT = (
-    "Export blocked · example recipe · no firmware baselineChecks: 0 errors · 1 note to review No enable secret / username patterns found. Optional; "
+    "Configuration checks · 0 errors · 1 note to review No enable secret / username patterns found. Optional; "
     "confirm local credentials exist in your tested recipe.  Cisco syntax and device behavior are not verified."
 )
 
@@ -1077,20 +1083,23 @@ def test_cards_export_states_beyond_history_bound(page):
     page.check("dialog[open] input[type=checkbox]")
     click_dialog(page, "Download ZIP")
     page.wait_for_function("() => (window.__dl || []).length === 1", timeout=20000)
-    page.wait_for_function("() => $('chipCards').textContent === '120 of 120 up to date'", timeout=10000)
-    page.wait_for_function("() => $('cdChanged').textContent === 'Changed and not exported (0)'")
-    assert page.is_disabled("#cdChanged")
+    # Successful text downloads leave every SD-card job outstanding.
+    page.wait_for_function("() => $('chipCards').textContent === '0 of 120 verified'", timeout=10000)
+    page.wait_for_function("() => $('cdChanged').textContent === 'New or changed ZIPs (120)'")
+    assert page.is_enabled("#cdChanged")
     lasts = ev(page, "() => [...document.querySelectorAll('#cdRows td.cd-last')].map((t) => t.textContent)")
-    assert len(lasts) == n and all(s.startswith("up to date") for s in lasts)
-    counts = ev(page, "() => [Object.keys(current().exports).length, Object.keys(current().exportStates).length]")
-    assert counts[0] <= 50 and counts[1] == n
+    assert len(lasts) == n and all(s.startswith("Text matches") for s in lasts)
+    counts = ev(page, """() => [Object.keys(current().exports).length, Object.keys(current().exportStates).length,
+        Object.keys(current().cardJobs || {}).length]""")
+    assert counts[0] <= 50 and counts[1:] == [n, 0]
     # a row whose text was pruned from the export history
     i = ev(page, """() => { const r = current(); const keys = Object.keys(r.exports);
         return r.switches.findIndex((x) => !keys.includes(x.values.HOSTNAME.toLowerCase())); }""")
     assert i >= 0
     ev(page, "(i) => { current().switches[i].values.SITE = 'Plant Q'; touch(); renderPreview(); }", i)
-    page.wait_for_function("() => $('cdChanged').textContent === 'Changed and not exported (1)'")
-    page.wait_for_function("() => $('chipCards').textContent === '119 of 120 up to date'")
+    page.wait_for_selector(_cd_row(ids[i], "button.cd-diff"))
+    assert page.inner_text("#cdChanged") == "New or changed ZIPs (120)"
+    assert page.inner_text("#chipCards") == "0 of 120 verified"
     page.click(_cd_row(ids[i], "button.cd-diff"))
     page.wait_for_selector("dialog[open]")
     text = page.inner_text("dialog[open]")

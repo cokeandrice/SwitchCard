@@ -58,7 +58,7 @@ def test_policies_round_trip_project(page):
         return { version: p.version, rules: v.teamPolicies, missing: v2.teamPolicies, bad };
     }""")
     # rule lines are trimmed on the way in (use \s or \b for a space at a pattern edge)
-    assert r["version"] == 5 and r["rules"] == ["require ^hostname"] and r["missing"] == [] and "teamPolicies" in r["bad"]
+    assert r["version"] == 6 and r["rules"] == ["require ^hostname"] and r["missing"] == [] and "teamPolicies" in r["bad"]
 
 
 # ---------------------------------------------------------------- interface brief

@@ -370,7 +370,7 @@ function baselineDiffersWarning() {
   const c = baseline && baseline.compare;
   if (!c || c.same) return "";
   return "Baseline fingerprint " + c.summary + (c.changed.length ? "; changed: " + c.changed.slice(0, 5).join(", ") : "") +
-    ". Use the recorded folder, or Save project to record this one.";
+    ". Use the recorded folder or compare the inventory and choose Use as reference in Manage.";
 }
 // opts.textOnly: Build's Save text only goes through the same write dialog as the card exports
 // (operator round 5); only editcontent.txt is written, so the heading and the closing line say

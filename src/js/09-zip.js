@@ -10,13 +10,15 @@ function crc32(bytes) {
   for (const b of bytes) c = crcTable[(c ^ b) & 255] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
+// ZIP names are UTF-8 data. Expose a leading U+FEFF to validation in both headers.
+const zipPathDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 function validPath(path) {
+  // A lone surrogate would silently become U+FFFD when passed to TextEncoder.
+  if (typeof path !== "string" || !path || path.length > 1000 ||
+      /[\x00-\x1f\x7f\p{Cs}]/u.test(path) || hiddenCharRe().test(path))
+    throw Error("Unsupported archive path. Use visible filenames without control characters and paths of at most 1000 characters.");
   if (
-    typeof path !== "string" ||
-    !path ||
-    path.length > 1000 ||
-    path.includes("\\") ||
-    /[\x00-\x1f\x7f:]/.test(path) ||
+    /[\\:]/.test(path) ||
     path
       .split("/")
       .some(
@@ -49,17 +51,14 @@ function assertBaselineComplete(files, kind) {
       "A root folder is named editcontent.txt; it conflicts with the generated file.",
     );
 }
-function checkFiles(files) {
-  if (!files.length) throw Error("No baseline files found.");
-  if (files.length > MAX_BASELINE_FILES) throw Error("Too many files for this prototype.");
-  let total = 0;
+// Preserve spelling for comparison, but refuse paths that collide on the card.
+function checkFilePaths(files) {
   const seen = new Set();
   for (const f of files) {
     validPath(f.path);
     const key = f.path.toLowerCase();
     if (seen.has(key)) throw Error("Duplicate file path: " + f.path);
     seen.add(key);
-    total += f.blob.size;
   }
   for (const path of seen) {
     const parts = path.split("/");
@@ -69,7 +68,13 @@ function checkFiles(files) {
       parts.pop();
     }
   }
-  if (total > MAX) throw Error("This prototype supports up to 1 GiB per archive.");
+}
+function checkFiles(files) {
+  if (!files.length) throw Error("No baseline files found.");
+  if (files.length > MAX_BASELINE_FILES) throw Error("Too many files for this prototype.");
+  checkFilePaths(files);
+  if (files.reduce((total, f) => total + f.blob.size, 0) > MAX)
+    throw Error("This prototype supports up to 1 GiB per archive.");
 }
 // ZIP entry timestamps: DOS date/time format (local clock, 2-second resolution).
 function dosDateTime(d) {
@@ -147,7 +152,7 @@ async function unzip(file) {
     end.getUint16(6, true) ||
     end.getUint16(20, true)
   )
-    throw Error("Open a team package created by SwitchCard, not a general ZIP file.");
+    throw Error("Choose an original SwitchCard ZIP with no extra archiving.");
   const count = end.getUint16(10, true),
     centralOffset = end.getUint32(16, true),
     centralSize = end.getUint32(12, true);
@@ -172,7 +177,7 @@ async function unzip(file) {
       crc = h.getUint32(16, true);
     if (h.getUint32(20, true) !== size) throw Error("Invalid stored file size.");
     const name = validPath(
-      dec.decode(await file.slice(cursor + 46, cursor + 46 + nameLen).arrayBuffer()),
+      zipPathDecoder.decode(await file.slice(cursor + 46, cursor + 46 + nameLen).arrayBuffer()),
     );
     const local = new DataView(await file.slice(offset, offset + 30).arrayBuffer());
     if (
@@ -188,7 +193,8 @@ async function unzip(file) {
     const localNameLen = local.getUint16(26, true),
       start = offset + 30 + localNameLen + local.getUint16(28, true);
     if (
-      dec.decode(await file.slice(offset + 30, offset + 30 + localNameLen).arrayBuffer()) !==
+      localNameLen !== nameLen ||
+      zipPathDecoder.decode(await file.slice(offset + 30, offset + 30 + localNameLen).arrayBuffer()) !==
         name ||
       start + size > centralOffset
     )
@@ -240,6 +246,9 @@ async function run(fn) {
     // Re-enabling restored the states from before the run; let the rail and Cards view set the
     // current ones (a now-empty "Changed and not exported" turns off) before focus goes back.
     if (typeof updateRail === "function") updateRail();
+    renderRuleStatus();
+    renderBuildScope();
+    renderBaselineHealth();
     const want = runFocusTarget;
     runFocusTarget = null;
     // The task's own target first (a view changed under the opener); else back to the opener.

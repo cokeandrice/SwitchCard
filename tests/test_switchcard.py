@@ -33,7 +33,7 @@ def test_no_browser_pop_ups_in_the_shipped_file():
 
 def test_release_strings_agree():
     html = HTML.read_text(encoding="utf-8")
-    release = re.search(r'RELEASE: "([0-9.]+)"', html).group(1)
+    release = re.search(r'RELEASE: "([0-9]+\.[0-9]+\.[0-9]+(?:-preview\.[0-9]+)?)"', html).group(1)
     assert ("SwitchCard v%s" % release) in html
     assert ('/ v%s</span>' % release) in html
     assert ("<strong>%s</strong>" % release) in html

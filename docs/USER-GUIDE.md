@@ -8,29 +8,43 @@
 
 ## Build your first card
 
-1. Keep the SwitchCard release in its own folder, separate from older versions.
-2. Open **SwitchCard.html**. Read the quick-start tip at the top and dismiss it when ready.
-3. Click **Manage recipes & baseline**. Choose the model family (IE3100, IE3x00 or IE9300; IE9300 uses Catalyst-style `GigabitEthernet1/0/x`). Type a baseline label your team understands.
-4. Click **Select sync export folder** and pick the folder whose **contents** belong at the card root. Check the file list.
-5. Duplicate an example recipe and paste your tested configuration into the template:
+1. Open the local HTML file in a separate folder. Back up older projects before opening them in v0.9. Use only factory-new or reset-to-default targets, starting with an isolated spare and console access.
+2. **Show quick start & sample fleet** lets you practice with fictional rows. Save work before changing projects. Keep examples out of your deployment list.
+3. In **Manage recipes & baseline**, choose the model family and give the baseline a recognizable label.
+4. Choose **Select sync export folder**. Select the folder whose contents belong at the card root. Confirm the inventory and version. Keep a separate untouched master.
+5. Duplicate a recipe and replace the template with your tested text. The following conventions let SwitchCard edit it.
    - Keep one management interface stanza: `interface {{MGMT_INTERFACE}}` with `ip address {{MGMT_IP}} {{MGMT_MASK}}`. The **Management interface** setting in the recipe editor decides whether that is `Vlan<MGMT_VLAN>` (SVI, the default) or `Loopback<MGMT_LOOPBACK>`; see [Management interface: SVI or Loopback](#management-interface-svi-or-loopback).
    - Put `{{HOSTNAME}}`, `{{MGMT_IP}}`, `{{MGMT_MASK}}`, `{{GATEWAY}}`, `{{SITE}}` where values change. `{{MGMT_INTERFACE}}` implies `{{MGMT_VLAN}}` or `{{MGMT_LOOPBACK}}` as a field (both can also be used directly). Any `{{UPPER_SNAKE}}` name adds a field.
    - Put `{{MGMT_SOURCES}}` where the NTP / RADIUS / logging / SSH source-interface lines belong; they follow the management interface automatically.
    - Put `{{VLANS}}` where Layer-2 `vlan` statements belong and `{{PORTS}}` where interface blocks belong.
-   - The default Trunk role is `switchport mode trunk` only; the Access role adds portfast and bpduguard. Edit the role templates if your standard differs.
+   - The standard Trunk role can generate optional native and allowed VLAN commands. A custom Trunk role controls its own membership, so clear conflicting settings first. Review the Access role's portfast and BPDU guard behavior for your installation.
    - Set the interface names, or pick a SKU preset and confirm it with `show ip interface brief`.
 6. For a spare-switch test, review a lab-only copy, deliberately uncheck **Example recipe**, and click **Apply recipe changes**. Replace the example header line `! EXAMPLE ONLY - replace with your tested configuration` in the template with your own header first, or export stays blocked. This allows a lab card; it does not approve production use. Complete the spare checklist ([EEM-CONTRACT.md](EEM-CONTRACT.md)) first.
-7. Click **Build a card** in the rail on the left. Fill the device details and port roles (Access / Trunk / Unused / Routed).
-   - To set one VLAN on several ports: tick them (or **Select all**) and click **Apply VLAN to checked**.
-   - To set one role on several ports: tick them, pick the role in the bulk bar and click **Set role on checked**. The ports stay ticked, so you can apply a VLAN to the same selection next.
-   - To describe every port at once, open **Port CSV** under the bulk bar. **Copy table to CSV** writes the table (INTERFACE, ROLE, VLAN, DESCRIPTION, plus IP and MASK when a port is Routed); edit it here or in a spreadsheet and click **Apply to ports**. Short names such as `Gi1/3` work, an empty cell keeps the current value, and nothing changes unless every row is valid. A description only reaches the card when the port's role template has a `description {{DESCRIPTION}}` line; the default Unused role does not, and the preview notes any description that would be dropped.
-   - IP/Mask columns appear only for Routed ports; each routed port has its own address.
-8. Review the preview and click **Export SD-card ZIP**. The export dialog shows every bound value and the SHA-256 of `editcontent.txt`; tick **I reviewed this configuration and the baseline selection.** and click **Download ZIP**. The tick lives in the dialog, so every export is reviewed on its own.
-9. Prepare the card: **wipe or use a fresh card** → extract the ZIP **contents** to the card **root** → confirm `editcontent.txt` sits beside the baseline files. Do not leave the ZIP on the card and do not extract into a nested folder.
+7. Open **Build a card**. Fill in **Device details**, then check **Port assignments**. Review all generated lines, especially addressing, management sources, port shutdown and VLAN membership. Use **Trace lines** to find an input or role in the recipe.
+8. Choose **Export SD-card ZIP**. Review the filename, configuration hash and target. If the browser blocks the download, allow it for the local file or retry. Do not treat the request as proof that the file reached disk.
+9. Extract the ZIP contents to the root of a fresh card. Under **Cards → Check downloaded files**, select the Build target, then **Check folder**. Check the actual card root again after any changes. Follow the [rollout checklist](ROLLOUT-CHECKLIST.md).
 
 ## Next switch with the same recipe
 
-Click **New switch** on *Build a card*. Only **MGMT_MASK, MGMT_VLAN, MGMT_LOOPBACK, GATEWAY and SITE** are kept, together with port roles, VLANs and descriptions. **Every other value is cleared**, including HOSTNAME, MGMT_IP, custom values such as LOOPBACK_IP, NTP_SERVER or DOMAIN, and routed-port IP/mask. The status line lists what was cleared and kept. Review kept values before each export. For several switches of the same recipe, use [Switches and Cards](#many-switches-switches-and-cards) instead.
+**New switch** clears device-specific values, including routed-port addresses. It keeps the layout, port descriptions, `MGMT_MASK`, `MGMT_VLAN`, `MGMT_LOOPBACK`, `GATEWAY`, `SITE` and any fields you assigned to Site. Recheck every retained value.
+
+With a fleet present, choose **Start one-off** to open a separate recipe and keep existing switches untouched. **Preview reset** shows what a reset would change for inheriting rows. Use **Edit shared defaults** to review shared edits, then **Undo defaults** if needed. Ordinary edits to shared values on Build still affect all rows that inherit them.
+
+**Duplicate recipe → Recipe only** starts without the fleet. The other option includes existing identities and overrides. Change reused hostnames and IP addresses before deploying. Both choices start with empty export history.
+
+### Custom recipes
+
+Use **Wide workbench** to edit templates, management sources and role blocks. Review Output, Changes and Checks before applying. **From known-good text** lets you paste a sanitized configuration and replace selected values with tokens. Scratch text is temporary. **Replace draft template** moves it into the recipe draft. Apply it before saving the recipe in a project. Browser recovery and **Save separate copy** can keep an unapplied draft. Remove credentials before pasting.
+
+Add a token such as `{{CABINET}}`. Both `{{CABINET}}` and `{{ CABINET }}` refer to the same value. After applying, use **Custom fields** to choose text, IPv4, integer, VLAN ID or an allowed list. Site fields survive New switch. Device fields reset with the device. Per-switch fields must be filled on every row that uses them, even with a value on Build. Masking affects display only. Values can be visible in generated text, CSV files, saved projects and backups.
+
+### Ports and profiles
+
+Use the interface map and the list from the device to confirm the layout. **Access candidates** avoids protected ports. Use the range or individual checkboxes when the selection matters. Review the target ports, skipped entries and removed settings before applying a bulk role, VLAN or saved profile. Use **Undo reviewed change** before another edit if necessary.
+
+On a standard trunk, the VLAN list for creation feeds `{{VLANS}}`. Native and allowed VLANs are separate options under trunk settings. Review both outputs. An allowed list alone does not create those VLANs. A role template must include the appropriate description token to emit a description.
+
+**Port CSV** on Build edits the shared table. **Copy table to CSV** gives the current columns. Use **Port schedule** on Switches to change specific switches. In a row's port dialog, clear an override to inherit the shared setting. Use **Omit description** to keep the description empty even if the shared port has one. Cancel or Escape restores the previous row. Done commits the compatible settings and drops any parked settings the new role cannot use.
 
 ## Management interface: SVI or Loopback
 
@@ -58,58 +72,66 @@ In **Loopback** mode the checks change: a /32 mask is expected (any other mask g
 
 ## Team policy rules
 
-Team security hints are advisory. **Team policy rules** (Manage recipes & baseline → Team security hints → *Team policy rules*) are the enforced version: one rule per line, `require <pattern>` or `forbid <pattern>`, optionally followed by two spaces, `#` and a note. Patterns are case-insensitive regular expressions, matched line by line against the generated text with `!` comments and `no …` lines removed.
+Under **Manage recipes & baseline**, team hints advise and **Policy rules** gate file exports. Rules apply across recipes and their switches. Review with **Preview across recipes**, then **Apply rules** or **Discard rules draft**. Unapplied rules block file exports and are retained in saved drafts. Editing hints continues to be independent.
 
-- A `require` rule that finds no match, a `forbid` rule that finds one, or a rule that cannot be parsed **blocks** Export SD-card ZIP, Save text only and every export in Cards. Copy preview still works so the text can be inspected.
-- Rules apply to every recipe in the project and to every switch in the Switches list; a switch that fails a rule counts as a switch with errors. They are saved with the project, the team package and the browser autosave.
-- Examples: `require transport input ssh  # VTY`, `forbid snmp-server community`, `require ^ip ssh version 2`.
-- Each line is trimmed, so a pattern cannot start or end with a literal space; write `\s` or `\b` instead.
-- Rules apply as you type, like team hints: deleting a line lifts that rule at once. **Tidy rules** rewrites the box without blank lines and extra spaces and says which rules cannot be evaluated.
+Write one simple case-insensitive regular expression per line, up to 50 nonempty lines of 300 characters each, including comments. Blank lines are ignored. Place any note after a space and `#`. Only use trusted rules. Complex expressions can make a browser unresponsive.
 
-## Many switches: Switches and Cards
+```text
+require ^ip ssh version 2$
+forbid snmp-server community
+require-each description
+```
 
-Build many cards from one recipe. The rail on the left holds **Build a card**, **Switches**, **Cards** and **Manage recipes & baseline**; each shows a small status, for example the number of switches and how many have errors, or how many cards are up to date. The recipe chosen in one view is the one the others show. While the recipe editor has an unapplied draft, the other views stay locked until you Apply or Discard it; the Manage chip then reads *draft not applied*, and **Save project** is offered beside Apply and Discard (it saves the applied recipes, without the draft).
+The last example requires a matching line on **every** explicit interface, including management interfaces. Use `forbid-each` to reject a pattern in any such stanza. Rules check positive configuration text and omit comment lines and `no` commands. Start explicit `interface` headers in column one and indent their commands. Per-interface checks block unsupported headers and empty stanzas. They cannot determine whether a command is valid or takes effect on a particular switch.
+
+## Many switches with one recipe
 
 ### Switches
 
-**Switches** keeps a list of switches inside the recipe, saved with the project and the browser autosave (up to 500 per recipe). Every switch starts from the Device details and port table on *Build a card*: an empty cell inherits that value, shown as a grey placeholder, and the grey **Defaults** row at the top shows the current values. Type in a cell to give that switch its own value; arrow keys and Enter move between rows. The columns follow the recipe's template: a placeholder added to the template adds a column, a removed one hides its column, and stored values are kept.
+- **Add numbered** counts up names and management IPs from the last row or Build. **Duplicate selected** copies the selected row and its overrides. Check the proposed name and IP before accepting the copy. Resolve collisions, including routed addresses, before export.
+- Blanks normally inherit shared values. Per-switch fields need a value in every row that uses them. A port role override can expose a new field. Review the actual generated text in **Selected switch**.
+- Use **Routing domains** only where addresses are deliberately isolated. The optional `[ROUTING_DOMAIN]` column carries this label in a CSV. Labels scope address checks and do not generate IOS routing configuration.
+- Search, choose visible columns and use **Next issue** to reach a faulty input. The owning setting may be a shared role block. On small screens **Jump to rows** takes focus to the first visible row.
 
-- **Add switches.** Enter a number and click **Add, numbered from last**. On an empty list the first row is the switch on *Build a card*; every further row counts the number at the end of the hostname and the management IP up by one from the last row: `EDGE-01`, `EDGE-02`, ... and `192.0.2.10`, `192.0.2.11`, .... Leading zeros keep their width and `-09` becomes `-10`. Only those two values are written, so everything else keeps following Device details (fix a gateway there and every switch follows). It refuses, with the reason, when the hostname does not end in a number or when the addresses would run past the last usable address of the management subnet; in Loopback mode each switch has its own /32, so that limit does not apply.
-- **CSV → Import** opens a dialog: paste CSV text, **Load file**, or **Start from template** to fill the box with the recipe's CSV template. A live summary shows the rows found, the columns used, ignored columns and port columns, and warns when cells could not be read as UTF-8 (typically a file saved as ANSI from a spreadsheet; save it as UTF-8 CSV). The summary also says which rows take a value from Device details (an empty cell in a used column). **Add to the list** appends the rows, **Replace the list** replaces the list. The header row holds placeholder names; comma, semicolon or tab delimiters, quoted cells and a byte-order mark are accepted. A column you leave out, or an empty cell, takes the value from Device details, so site-wide values such as `MGMT_MASK` and `GATEWAY` need no column.
-- **CSV → Export** downloads the list as stored (empty cells stay empty), with port columns only for settings some switch has. Importing that file reproduces the list. A cell that starts with =, +, - or @ is kept as it is, and the status line names it, because a spreadsheet such as Excel may run it as a formula.
-- **CSV → Download template** downloads the exact header the recipe needs, with row 1 filled with the switch on *Build a card*; the picker beside it chooses the port columns (*Template: fields + port descriptions*, *Template: fields + all port settings*, or *Template: switch fields only*). Export and **Remove all** are enabled once the list has switches.
-- **Remove all** empties the list after a dialog.
-- Pasting several lines or spreadsheet cells into one cell is refused with a note; use **CSV → Import** to fill many switches.
+### CSV templates and edits
 
-**Per-switch ports.** Port roles, VLANs and descriptions come from the port table on *Build a card* and are shared by every switch. The **Ports** column says **Port table** when a switch follows the shared table, or counts the ports it overrides (*1 override*), and opens its **Ports** dialog: one line per port with Interface, Role, VLAN, Description, IP and Mask. Grey values come from the port table; typing sets the value for this switch only, and **Use table** clears that switch's settings for the port. The dialog opens with focus on its heading, so an arrow key cannot change a Role before you have read it; a paste of several lines into one field is refused. In a CSV, a column named after an interface and one of `description`, `role`, `vlan`, `ip` or `mask`, for example `Gi1/3 description` or `GigabitEthernet1/1 ip`, does the same. A column naming an interface the recipe does not have, or an unknown role, is an error. When *Apply recipe changes* removes interfaces from the recipe, a dialog lists the per-switch settings on those ports, and only those are dropped.
+1. Open **CSV templates & exports**. Choose **Fields + descriptions** for port labels or **All roles + all port settings** to cover future roles. **Headers only** omits current values. Review column names for local identifiers before sharing. Choose **Fictional rows** for examples. **Seed with current values** includes real data.
+2. **Preview columns** or **Download template**. Preserve the generated column names. Format identifiers as text in the spreadsheet. Avoid opening untrusted formula-like cells. A spreadsheet-protected copy can change values. Use the original CSV for a lossless round trip.
+3. Use **Import CSV** to review additions or replacement. **Paste range** stages a rectangular spreadsheet edit. Confirm the affected rows and warnings before applying. A changed file or invalid edit requires a fresh preview. Use **Undo import** before subsequent conflicting changes.
+4. **Export for editing** keeps overrides sparse so inherited fields continue to follow the defaults. **Resolved snapshot** captures effective values and recipe version for review. Reimporting a snapshot can pin values to the rows.
 
-**Checks.** Every switch is checked exactly like a single card (every input check and the team policies), plus duplicate hostnames and management addresses across the list: both switches of a duplicate are errors, each naming the other row. The **Status** column shows `OK`, `OK · 2 notes` or `3 errors`. **Copy below** adds an exact copy under a row (flagged as a duplicate until you change it) and **Remove** removes a row after a dialog that names it; both sit in the side panel for the selected switch, and in the row's own **⋯** menu at its end (shown on the selected or hovered row; from any cell, Shift+F10 or the Menu key opens it), so the keyboard reaches a row's actions from the row itself. Selecting a row fills the side panel with its checks, its `editcontent.txt` and, when it was exported before, *Changes since the last export*.
+### One row per port
+
+Use **Port schedule** to target existing switches and interfaces. A minimal CSV might read
+
+```csv
+HOSTNAME,INTERFACE,DESCRIPTION
+LAB-SW-01,GigabitEthernet1/1,"Pump, west"
+LAB-SW-01,GigabitEthernet1/2,Panel 02
+LAB-SW-02,GigabitEthernet1/1,[inherit]
+```
+
+Use the interface names from the recipe. Hostnames must identify a single switch. In this schedule, a blank cell leaves the setting unchanged. `[inherit]` restores the shared setting. `[clear]` explicitly omits a description or VLAN setting. `[set][clear]` writes the literal description `[clear]`. Optional columns include `ROLE`, `VLAN`, `IP`, `MASK`, `NATIVE_VLAN` and `ALLOWED_VLANS`. Quote comma-separated values such as `"10,20-30"`. Review every affected row before applying.
 
 ### Cards
 
-**Cards** lists the switches of the recipe with hostname, management IP, status and **Last export**:
+**All card ZIPs** requests a ZIP per switch and a manifest. **New or changed ZIPs** works from the SD-card records. **Next batch** takes the first eligible items from that group up to the chosen size. **Retry unverified** requests matching ZIPs again. Filters only change the view. Read the confirmation for the exact scope. **Cancel after this card** can stop a batch partway through.
 
-- **not exported**: no export is remembered for this hostname;
-- **up to date** with the date: the text matches the last export;
-- **changed** with the date beside it: click the pill for a dialog with the line diff (or, when the old text is no longer stored, the two SHA-256 values);
-- **not tracked**: the recipe does not use `HOSTNAME`, so exports are not remembered.
+**Text-only ZIP** groups the configuration files without firmware. It can update configuration history without marking an SD card as requested. Allow multiple downloads only if appropriate. Browsers can silently limit them.
 
-Click a status to open that switch in Switches. The gate line above the table names what blocks export, with the same gates as a single card (unapplied draft, example recipe, matching baseline) plus the rows with errors or team-policy failures, each with what is wrong, for example *Rows with errors: 2, 3 (duplicate MGMT_IP 10.20.30.13) · 5 (template still contains the example header)*. The first three problems are named, then *and N more rows*; within one problem, more than six rows are listed as the first five and *+N more* (for example *10, 11, 13, 14, 16 +2 more*). When a bulk export is refused for these rows, the status line adds where the fix is: in Switches for a row's own values, or in Manage recipes & baseline when the template still contains the example header.
+**Check ZIPs** reads original SwitchCard ZIPs. **Check folder** reads the extracted root you choose. Select one switch or the Build target to disambiguate identical outputs. A verified status records a comparison with the expected files at that time. Repeat after changing the configuration, baseline or storage medium. A failed check against an explicit target can revoke an earlier match. This does not test boot, EEM or hardware behavior.
 
-- **Card ZIP** exports one switch.
-- **All card ZIPs** writes one SD-card ZIP per switch, then a manifest with every file name and hash. Browsers ask once whether to allow multiple downloads; if some were blocked, allow them and export again. While it runs, the Cards view shows *Card 8 of 24: file name* and **Cancel after this card**; the cards already written stay recorded as exported, the manifest lists just those, and **Changed and not exported** writes the rest. The other views stay closed until the run ends (a click on the rail says so), so the progress and Cancel stay in sight and the cards keep their pace between downloads.
-- **Changed and not exported (n)** exports only the switches that were never exported or changed since; it is disabled when every card is up to date.
-- **Text-only ZIP** writes one ZIP with `HOSTNAME/editcontent.txt` per switch plus the manifest, for workflows that add the baseline separately. It writes no baseline files, so it needs no baseline (like Save text only on Build); the other gates (unapplied draft, example recipe, rows with errors, team policy) still apply, and its review dialog shows the *Baseline fingerprint* line (`(none)` when no folder is loaded). The card ZIPs still need the baseline; while that alone blocks them, the gate line says the text-only ZIP is still available.
-
-Bulk exports are all-or-nothing: a switch with errors stops them before any dialog opens, and the status line names it. Every export opens the export dialog with the review tick (see [Build your first card](#build-your-first-card)), and every exported text is remembered per hostname for the comparison below.
+Use **Field checklist & test record** to download a checklist and record an actual operator observation against one target. Keep secrets out. Distinguish file checks from a console-observed boot, a verified configuration and a subsequent reboot.
 
 ## Changes since the last export
 
-Each export (single card or Cards) remembers the generated text per hostname inside the recipe, bounded to 50 hostnames or 512 KB per recipe and saved with the project. The Cards states need only a hash of each export, which is kept for up to 500 hostnames per recipe, so "up to date" is right for every switch even after exporting more than 50; for a switch whose old text is no longer stored, the comparison shows the two SHA-256 values instead of the lines. When you rebuild a switch with the same hostname, a **Changes since the last export** panel under the preview (and in the Switches side panel) shows the added and removed lines with a little context, or states that the text is identical. Duplicating a recipe starts with an empty history. Entries are hash-checked on open; an altered entry is dropped with a migration note.
+The Build and Switches panels compare generated configuration text with a previous export for the same hostname. Older text can age out of bounded history, leaving only hashes. A matching text hash says nothing about firmware or whether a ZIP downloaded. Removing a row also removes its card and equipment records. Prior configuration history may still contain that hostname and text.
 
 ## Baseline fingerprints
 
-Loading a sync-export folder hashes every file (SHA-256; only hashes are kept, never file contents). **Save project** and **Save team package** record the fingerprint. When a project that carries a record is open and a folder is loaded, the folder is compared with the record: a match is confirmed, a difference is flagged with the changed, added and missing paths, and every export repeats the verdict: Build's export gate and the Cards gate line show *Review: baseline fingerprint DIFFERS…* in amber beside *Ready to export*, and every write dialog (Export SD-card ZIP, Save text only, Card ZIP, All card ZIPs, Changed and not exported, Text-only ZIP) shows the *Baseline fingerprint* line with *DIFFERS* highlighted and a review note above the summary. Without a project record to compare with, that line says *not verified — no recorded fingerprint* in amber; a match is shown in green. It is a warning, not a block. When you open a project, the baseline loader's Model family and label are filled in from its record, so picking the recorded folder once re-attaches it; if you load it under another model or label, the status line says so (the fingerprint covers the files only). A team package whose files no longer match the fingerprint in its manifest is refused. To adopt a new baseline on purpose, load it and Save project again.
+SwitchCard hashes the files you supply and shows their inventory. A matching inventory means the files match the selected reference. It cannot establish vendor authenticity, licensing, switch compatibility or whether the folder is complete. Confirm the target model, label and expected files independently. Saving project JSON does not include firmware.
+
+Use **Compare inventory** to inspect changed, missing and added paths. **Use as reference** adopts the loaded inventory deliberately. Keep the previous project until the replacement is tested. A team package with files that contradict its recorded inventory is refused.
 
 ## Interface list from the switch
 
@@ -135,25 +157,21 @@ When such a character blocks export, a **Transliterate to ASCII** button appears
 
 ## Saving work
 
-- **Save project**: recipes and values (no firmware): schema v5 with recipes, values, each recipe's switch list, team hints and policy rules, the baseline fingerprint and each recipe's export history. v0.7.3 opens these files and keeps the switch list. Use this to move work between machines, folders or SwitchCard versions.
-- **Save team package**: recipes plus one baseline, for private sharing next to `SwitchCard.html`.
-- **Browser autosave**: convenience only. One autosave per browser profile is shared by every SwitchCard tab (key `switchcard-autosave-v21`); use one tab and **Save project** to keep separate workspaces. Firmware is never autosaved. An autosave from a different SwitchCard version is validated and offered in a dialog; autosave stays paused until you answer.
+- **Save project** writes version 6 JSON with applied recipes, values, switch lists, policies, a pending policy draft, fingerprints, export history and any recorded observations. The normal project excludes firmware files and unapplied recipe edits. Apply recipe edits first or save a separate workspace copy when offered. Open older files using a copy. Versions 1–6 can be read here. An older app may refuse version 6.
+- **Save team package** includes a baseline and project data for private sharing. Device observations and notes are excluded unless you opt in for that package. Review all other values and history before sharing. Neither format is encrypted.
+- **Session only** pauses workspace autosave in this tab. It does not erase an existing browser copy or prevent manual downloads. Use one editing tab. When another copy changes, **Save separate copy** preserves the current tab. **Reload browser copy** replaces the visible workspace, so save first.
 
 ### Autosave backups
 
-**Save your work → Browser autosave** offers **Restore autosave backup** and **Download autosave backup** with a selector for up to three backups (newest first; a new backup replaces the oldest).
+Under **Save your work → Browser autosave**, download backups before restoring or clearing them. SwitchCard keeps up to three ordinary recovery entries and shows available older backups separately. Browser storage can be unavailable, shared across tabs or lost. It is never a substitute for a saved project. A local file opened in another directory, browser or profile may use different storage.
 
-- **Restore** swaps the selected backup with the current workspace and any unapplied draft; the other backups are kept. If that swap cannot be written, nothing changes.
-- If the stored autosave differed from what was on screen, the newest backup download also contains those earlier bytes as `preservedAutosaveRaw` (copy that JSON string into its own file to open it).
-- **Open project** accepts downloaded autosave and backup files and puts any unapplied draft back into the recipe editor. Apply or Discard it before export.
-- If a saved draft no longer matches any recipe, the recipes still open and the draft is kept untouched as `parkedDraft` in the autosave; the status line says so. Re-type it if needed.
-
+Check the workspace name and time before restoring. **Open project** also accepts downloaded autosave and backup files. Review migration notes. If a draft cannot be matched to a recipe, keep the original backup for recovery. Reload the compatible firmware folder after opening a project.
 ## Maintain helpers
 
 - **Delete recipe**: next to Duplicate; asks first and names how many switches go with the recipe. The last recipe cannot be deleted.
 - **Discard unapplied draft**: reloads the editor from the last applied recipe and clears the draft from autosave.
 - **Copy preview**: copies the generated text when checks pass. Some `file://` setups block the clipboard; use **Save text only** instead. Save text only is blocked for an *Example recipe* (its text is fictional), like the SD-card export; Copy preview still works.
-- **Save text only**: writes `editcontent.txt` alone (no baseline files, so no baseline is needed). It opens the same review dialog as Export SD-card ZIP, titled *Save text only?*: the bound values, the SHA-256, the *Baseline fingerprint* line (with *DIFFERS* when the loaded folder differs from the project's record) and the review tick before *Download text*. Cancel or Esc writes nothing.
+- **Save text only** downloads `editcontent.txt` after review. It requires no baseline and supplies no boot files. Cancel or Escape closes the review without a download.
 - **Clear browser autosave**: removes all SwitchCard data in this browser storage area after a dialog (see [SECURITY.md](../SECURITY.md)). In-memory work stays until reload.
 - **Advanced output options** (per recipe, off by default): optional `!` header/footer comments with a SHA-256, and `default interface` before each port. Not device-tested; see [EEM-CONTRACT.md](EEM-CONTRACT.md) before enabling.
 

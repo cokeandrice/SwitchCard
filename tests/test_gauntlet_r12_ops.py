@@ -159,7 +159,9 @@ def test_text_only_zip_keeps_the_other_gates(page):
     ev(page, "() => { current().switches[1].values.MGMT_IP = '999.1.1.1'; renderCards(); }")
     assert "still available" not in page.inner_text("#cdGates")
     stub_downloads(page)
-    page.click("#cdText")
+    assert page.is_disabled("#cdText")
+    assert "Rows with errors" in page.get_attribute("#cdText", "title")
+    ev(page, "() => exportCardsBulk('text')")  # the export path also rejects the row
     page.wait_for_function("() => $('status').textContent.includes('Rows with errors') && $('status').textContent.includes('nothing was exported')")
     assert ev(page, "() => !document.querySelector('dialog[open]')")
     assert downloads(page) == []
